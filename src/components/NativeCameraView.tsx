@@ -12,6 +12,7 @@ interface NativeCameraViewProps {
   style?: ViewStyle;
   onFrameProcessed?: (event: { nativeEvent: { success: boolean } }) => void;
   onLandmarksDetected?: (event: { nativeEvent: any }) => void;
+  onOrientationChanged?: (event: { nativeEvent: { orientation: number } }) => void;
 }
 
 export interface NativeCameraViewRef {
@@ -25,7 +26,7 @@ export interface NativeCameraViewRef {
 const RNCameraView = requireNativeComponent<NativeCameraViewProps>('RNCameraView');
 
 const NativeCameraView = forwardRef<NativeCameraViewRef, NativeCameraViewProps>(
-  ({ style, onFrameProcessed, onLandmarksDetected }, ref) => {
+  ({ style, onFrameProcessed, onLandmarksDetected, onOrientationChanged }, ref) => {
     const cameraRef = useRef(null);
 
     const sendCommand = (command: string, args: any[] = []) => {
@@ -93,6 +94,7 @@ const NativeCameraView = forwardRef<NativeCameraViewRef, NativeCameraViewProps>(
         style={style}
         onFrameProcessed={onFrameProcessed}
         onLandmarksDetected={onLandmarksDetected}
+        onOrientationChanged={onOrientationChanged}
       />
     );
   }

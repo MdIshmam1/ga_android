@@ -1,291 +1,380 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  TouchableOpacity,
   SafeAreaView,
   StatusBar,
+  TouchableOpacity,
   Dimensions,
   ScrollView,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import { UI_COLORS } from '../utils/constants';
-
-type RootStackParamList = {
-  Home: undefined;
-  Camera: undefined;
-  WorkoutHistory: undefined;
-};
-
-type NavigationProp = NativeStackNavigationProp<RootStackParamList, 'Home'>;
+import Ionicons from 'react-native-vector-icons/Ionicons';
+import { UI_COLORS, EXERCISES } from '../utils/constants';
+import { workoutTrackingService } from '../services/WorkoutTrackingService';
+import GradientBackground from '../components/GradientBackground';
+import SwipeableScreen from '../components/SwipeableScreen';
 
 const { width: screenWidth } = Dimensions.get('window');
+// Calculate width: screen width - (left padding 20 + right padding 20 + gaps between 5 cards: 4 gaps * 12)
+const EXERCISE_CARD_WIDTH = (screenWidth - 20 - 20 - (4 * 12)) / 5;
 
 const HomeScreen: React.FC = () => {
-  const navigation = useNavigation<NavigationProp>();
+  const navigation = useNavigation();
+  const [username, setUsername] = useState<string>('User'); // TODO: Load from user settings
+  const [dailyStreak, setDailyStreak] = useState<number>(0);
 
-  const handleRecordWorkout = () => {
-    navigation.navigate('Camera');
+  useEffect(() => {
+    loadProfileData();
+  }, []);
+
+  const loadProfileData = async () => {
+    try {
+      const streak = await workoutTrackingService.getDailyStreak();
+      setDailyStreak(streak);
+      // TODO: Load username from user settings
+    } catch (error) {
+      console.error('[HomeScreen] Error loading profile data:', error);
+    }
   };
 
-  const handleViewHistory = () => {
-    navigation.navigate('WorkoutHistory');
+  const handleExercisePress = (exerciseId: string) => {
+    // Navigate to camera screen
+    navigation.navigate('Camera' as never);
+  };
+
+  const getExerciseIcon = (exerciseId: string) => {
+    // Minimal outline style icons for each exercise
+    switch (exerciseId) {
+      case 'squat':
+        return 'body-outline'; // Body/person icon for squats
+      case 'pushup':
+        return 'fitness-outline'; // Fitness icon for push-ups
+      case 'lunge':
+        return 'walk-outline'; // Walk icon for lunges
+      case 'jumping_jack':
+        return 'flash-outline'; // Flash/energy for jumping jacks
+      case 'plank':
+        return 'remove-outline'; // Horizontal line for plank
+      default:
+        return 'ellipse-outline';
+    }
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor={UI_COLORS.PRIMARY} />
-
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Header */}
-        <View style={styles.header}>
-          <Text style={styles.title}>WorkoutTracker</Text>
-          <Text style={styles.subtitle}>AI-Powered Fitness Coach</Text>
+    <GradientBackground>
+      <SwipeableScreen currentTab="Home">
+        <SafeAreaView style={styles.container}>
+        <StatusBar barStyle="light-content" backgroundColor={UI_COLORS.PRIMARY} />
+        
+        <View style={styles.content}>
+        {/* Welcome Message */}
+        <View style={styles.welcomeSection}>
+          <Text style={styles.welcomeText}>Welcome, {username}!</Text>
         </View>
 
-        {/* Main Action Button */}
-        <TouchableOpacity
-          style={styles.recordButton}
-          onPress={handleRecordWorkout}
-          activeOpacity={0.8}
-        >
-          <View style={styles.recordButtonInner}>
-            <View style={styles.recordIcon} />
-            <Text style={styles.recordButtonText}>Record Workout</Text>
-            <Text style={styles.recordButtonSubtext}>
-              Start tracking with AI pose detection
-            </Text>
-          </View>
-        </TouchableOpacity>
+        {/* Profile Section */}
+        <View style={styles.profileSection}>
+          <View style={styles.profileContainer}>
+            {/* Profile Picture */}
+            <View style={styles.profilePicture}>
+              <Ionicons name="person" size={70} color={UI_COLORS.PRIMARY} />
+            </View>
 
-        {/* Quick Stats */}
-        <View style={styles.statsContainer}>
-          <Text style={styles.sectionTitle}>Today's Stats</Text>
-          <View style={styles.statsGrid}>
-            <View style={styles.statCard}>
-              <Text style={styles.statValue}>0</Text>
-              <Text style={styles.statLabel}>Workouts</Text>
-            </View>
-            <View style={styles.statCard}>
-              <Text style={styles.statValue}>0</Text>
-              <Text style={styles.statLabel}>Minutes</Text>
-            </View>
-            <View style={styles.statCard}>
-              <Text style={styles.statValue}>0</Text>
-              <Text style={styles.statLabel}>Exercises</Text>
-            </View>
-            <View style={styles.statCard}>
-              <Text style={styles.statValue}>0%</Text>
-              <Text style={styles.statLabel}>Form Score</Text>
+            {/* Streak Counter */}
+            <View style={styles.streakContainer}>
+              <Ionicons name="flame" size={24} color={UI_COLORS.DANGER} />
+              <Text style={styles.streakText}>{dailyStreak} day streak</Text>
             </View>
           </View>
         </View>
 
-        {/* Recent Workouts */}
-        <View style={styles.recentContainer}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Recent Workouts</Text>
-            <TouchableOpacity onPress={handleViewHistory}>
-              <Text style={styles.viewAllText}>View All</Text>
+
+        {/* Main Action Buttons */}
+        <View style={styles.buttonsSection}>
+          {/* Main Record Workout Button */}
+          <TouchableOpacity
+            style={styles.mainButton}
+            onPress={() => handleExercisePress('')}
+            activeOpacity={0.8}
+          >
+            <Ionicons name="videocam" size={32} color="white" />
+            <Text style={styles.mainButtonText}>Record Workout</Text>
+          </TouchableOpacity>
+
+
+          {/* Secondary Buttons */}
+          <View style={styles.secondaryButtonsContainer}>
+            <TouchableOpacity
+              style={styles.secondaryButton}
+              onPress={() => {
+                // TODO: Implement Daily Challenge
+                console.log('Daily Challenge - to be implemented');
+              }}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="trophy-outline" size={28} color={UI_COLORS.PRIMARY} />
+              <View style={styles.secondaryButtonTextContainer}>
+                <Text style={styles.secondaryButtonTextLine}>Daily</Text>
+                <Text style={styles.secondaryButtonTextLine}>Challenge</Text>
+              </View>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.secondaryButton}
+              onPress={() => {
+                // TODO: Implement Challenge a Friend
+                console.log('Challenge a Friend - to be implemented');
+              }}
+              activeOpacity={0.8}
+            >
+              <Ionicons name="people-outline" size={28} color={UI_COLORS.PRIMARY} />
+              <View style={styles.secondaryButtonTextContainer}>
+                <Text style={styles.secondaryButtonTextLine}>Challenge</Text>
+                <Text style={styles.secondaryButtonTextLine}>a Friend</Text>
+              </View>
             </TouchableOpacity>
           </View>
-
-          <View style={styles.emptyState}>
-            <Text style={styles.emptyStateText}>No workouts yet</Text>
-            <Text style={styles.emptyStateSubtext}>
-              Tap "Record Workout" to get started!
-            </Text>
-          </View>
         </View>
 
-        {/* Available Exercises */}
-        <View style={styles.exercisesContainer}>
+
+        {/* Quote Section */}
+        <View style={styles.quoteSection}>
+          <Text style={styles.quoteText}>
+            Action is the fundamental key behind all success
+          </Text>
+        </View>
+
+        {/* Available Exercises Section */}
+        <View style={styles.section}>
           <Text style={styles.sectionTitle}>Available Exercises</Text>
+          
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.exercisesScroll}
+            contentContainerStyle={styles.exercisesContainer}
           >
-            {['Squats', 'Push-ups', 'Lunges', 'Jumping Jacks', 'Plank'].map((exercise, index) => (
-              <View key={index} style={styles.exerciseCard}>
-                <View style={styles.exerciseIcon} />
-                <Text style={styles.exerciseName}>{exercise}</Text>
+            {EXERCISES.map((exercise) => (
+              <View
+                key={exercise.id}
+                style={[styles.exerciseCard, { width: EXERCISE_CARD_WIDTH }]}
+              >
+                {/* Exercise Icon Bubble */}
+                <View style={styles.iconBubble}>
+                  <Ionicons
+                    name={getExerciseIcon(exercise.id)}
+                    size={24}
+                    color={UI_COLORS.PRIMARY}
+                  />
+                </View>
+                
+                {/* Exercise Name */}
+                <Text style={styles.exerciseName} numberOfLines={2}>
+                  {exercise.name}
+                </Text>
               </View>
             ))}
           </ScrollView>
         </View>
-      </ScrollView>
-    </SafeAreaView>
+      </View>
+        </SafeAreaView>
+      </SwipeableScreen>
+    </GradientBackground>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: 'transparent',
+  },
+  content: {
+    flex: 1,
+    padding: 16,
+    justifyContent: 'space-between',
+  },
+  welcomeSection: {
+    marginBottom: 12,
+    alignItems: 'center',
+  },
+  welcomeText: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: UI_COLORS.DARK,
+    textShadowColor: UI_COLORS.PRIMARY + '30',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 4,
+  },
+  profileSection: {
+    marginBottom: 16,
+    alignItems: 'center',
+  },
+  profileContainer: {
+    alignItems: 'center',
+    gap: 10,
+  },
+  profilePicture: {
+    width: 150,
+    height: 150,
+    borderRadius: 75,
     backgroundColor: UI_COLORS.LIGHT,
-  },
-  scrollContent: {
-    paddingBottom: 30,
-  },
-  header: {
-    backgroundColor: UI_COLORS.PRIMARY,
-    paddingHorizontal: 20,
-    paddingTop: 20,
-    paddingBottom: 40,
-    borderBottomLeftRadius: 30,
-    borderBottomRightRadius: 30,
-  },
-  title: {
-    fontSize: 32,
-    fontWeight: 'bold',
-    color: 'white',
-    marginBottom: 5,
-  },
-  subtitle: {
-    fontSize: 16,
-    color: 'rgba(255, 255, 255, 0.9)',
-  },
-  recordButton: {
-    marginHorizontal: 20,
-    marginTop: -30,
-    backgroundColor: 'white',
-    borderRadius: 20,
-    shadowColor: '#000',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 5,
+    borderColor: UI_COLORS.PRIMARY,
+    shadowColor: UI_COLORS.PRIMARY,
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  streakContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FFF5E6',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 25,
+    borderWidth: 2,
+    borderColor: UI_COLORS.WARNING,
+    shadowColor: UI_COLORS.WARNING,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.2,
+    shadowRadius: 6,
+    elevation: 4,
+  },
+  streakText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: UI_COLORS.WARNING,
+  },
+  buttonsSection: {
+    marginBottom: 12,
+  },
+  mainButton: {
+    backgroundColor: '#FF6B35', // Orange color
+    borderRadius: 20,
+    padding: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 12,
+    shadowColor: '#FF6B35',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.3,
     shadowRadius: 12,
     elevation: 8,
+    borderWidth: 2,
+    borderColor: '#FF8C5A', // Lighter orange border
   },
-  recordButtonInner: {
-    padding: 25,
-    alignItems: 'center',
-  },
-  recordIcon: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: UI_COLORS.DANGER,
-    marginBottom: 15,
-  },
-  recordButtonText: {
-    fontSize: 24,
+  mainButtonText: {
+    fontSize: 18,
     fontWeight: 'bold',
-    color: UI_COLORS.DARK,
-    marginBottom: 5,
+    color: 'white',
   },
-  recordButtonSubtext: {
+  secondaryButtonsContainer: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  secondaryButton: {
+    flex: 1,
+    backgroundColor: 'white',
+    borderRadius: 16,
+    padding: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 8,
+    minHeight: 90,
+    borderWidth: 2,
+    borderColor: UI_COLORS.SECONDARY,
+    shadowColor: UI_COLORS.SECONDARY,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
+    elevation: 3,
+  },
+  secondaryButtonTextContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryButtonText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: UI_COLORS.SECONDARY,
+  },
+  secondaryButtonTextLine: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: UI_COLORS.SECONDARY,
+    lineHeight: 20,
+  },
+  quoteSection: {
+    marginBottom: 12,
+    paddingHorizontal: 10,
+  },
+  quoteText: {
     fontSize: 14,
-    color: '#666',
+    fontStyle: 'italic',
+    color: UI_COLORS.DARK,
+    textAlign: 'center',
+    lineHeight: 20,
+    opacity: 0.9,
+    fontWeight: '500',
   },
-  statsContainer: {
-    marginTop: 30,
-    paddingHorizontal: 20,
+  section: {
+    marginBottom: 0,
   },
   sectionTitle: {
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: 'bold',
     color: UI_COLORS.DARK,
-    marginBottom: 15,
-  },
-  statsGrid: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  statCard: {
-    backgroundColor: 'white',
-    borderRadius: 15,
-    padding: 15,
-    width: (screenWidth - 60) / 4,
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  statValue: {
-    fontSize: 22,
-    fontWeight: 'bold',
-    color: UI_COLORS.PRIMARY,
-    marginBottom: 5,
-  },
-  statLabel: {
-    fontSize: 11,
-    color: '#666',
-    textAlign: 'center',
-  },
-  recentContainer: {
-    marginTop: 30,
-    paddingHorizontal: 20,
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 15,
-  },
-  viewAllText: {
-    fontSize: 14,
-    color: UI_COLORS.PRIMARY,
-    fontWeight: '600',
-  },
-  emptyState: {
-    backgroundColor: 'white',
-    borderRadius: 15,
-    padding: 30,
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  emptyStateText: {
-    fontSize: 16,
-    color: '#999',
-    marginBottom: 5,
-  },
-  emptyStateSubtext: {
-    fontSize: 14,
-    color: '#bbb',
+    marginBottom: 10,
   },
   exercisesContainer: {
-    marginTop: 30,
-    paddingLeft: 20,
-  },
-  exercisesScroll: {
-    paddingRight: 20,
+    paddingRight: 0,
   },
   exerciseCard: {
     backgroundColor: 'white',
-    borderRadius: 15,
-    padding: 15,
-    marginRight: 12,
-    width: 100,
+    borderRadius: 16,
+    padding: 8,
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
+    justifyContent: 'center',
+    minHeight: 90,
+    shadowColor: UI_COLORS.PRIMARY,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.1,
+    shadowRadius: 6,
     elevation: 3,
+    marginRight: 12,
+    borderWidth: 1,
+    borderColor: UI_COLORS.LIGHT,
   },
-  exerciseIcon: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    backgroundColor: UI_COLORS.SECONDARY,
-    opacity: 0.2,
-    marginBottom: 10,
+  iconBubble: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: UI_COLORS.PRIMARY_LIGHT + '20',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 4,
+    borderWidth: 2,
+    borderColor: UI_COLORS.PRIMARY,
+    shadowColor: UI_COLORS.PRIMARY,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.2,
+    shadowRadius: 4,
+    elevation: 2,
   },
   exerciseName: {
-    fontSize: 12,
+    fontSize: 10,
+    fontWeight: '600',
     color: UI_COLORS.DARK,
     textAlign: 'center',
+    lineHeight: 12,
   },
 });
 

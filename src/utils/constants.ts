@@ -106,14 +106,23 @@ export const UI_COLORS = {
   SKELETON_COLOR_LOW_CONFIDENCE: '#FFFF00',
   SKELETON_COLOR_ERROR: '#FF0000',
 
-  // UI colors
-  PRIMARY: '#4A90E2',
-  SECONDARY: '#7B68EE',
-  SUCCESS: '#00C851',
-  WARNING: '#FFBB33',
-  DANGER: '#FF4444',
-  DARK: '#212121',
-  LIGHT: '#F5F5F5',
+  // UI colors - More vibrant and gamified
+  PRIMARY: '#6366F1', // Vibrant indigo
+  PRIMARY_LIGHT: '#818CF8',
+  PRIMARY_DARK: '#4F46E5',
+  SECONDARY: '#EC4899', // Vibrant pink
+  SUCCESS: '#10B981', // Vibrant green
+  WARNING: '#F59E0B', // Vibrant amber
+  DANGER: '#EF4444', // Vibrant red
+  ACCENT: '#8B5CF6', // Purple accent
+  GOLD: '#FBBF24', // Gold for achievements
+  DARK: '#1F2937',
+  LIGHT: '#F9FAFB',
+  BACKGROUND: '#F3F4F6',
+  
+  // Gradient colors
+  GRADIENT_START: '#6366F1',
+  GRADIENT_END: '#8B5CF6',
 };
 
 export const CAMERA_SETTINGS = {

@@ -1,22 +1,106 @@
 import React from 'react';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import Ionicons from 'react-native-vector-icons/Ionicons';
 
 // Screens
 import HomeScreen from './src/screens/HomeScreen';
+import DiaryScreen from './src/screens/DiaryScreen';
+import FriendsScreen from './src/screens/FriendsScreen';
+import ProfileScreen from './src/screens/ProfileScreen';
+import MoreScreen from './src/screens/MoreScreen';
 import CameraScreen from './src/screens/CameraScreen';
 import WorkoutHistoryScreen from './src/screens/WorkoutHistoryScreen';
+import { UI_COLORS } from './src/utils/constants';
 
 // Types
 export type RootStackParamList = {
-  Home: undefined;
+  MainTabs: undefined;
   Camera: undefined;
   WorkoutHistory: undefined;
 };
 
+export type TabParamList = {
+  Home: undefined;
+  Diary: undefined;
+  Friends: undefined;
+  Profile: undefined;
+  More: undefined;
+};
+
 const Stack = createNativeStackNavigator<RootStackParamList>();
+const Tab = createBottomTabNavigator<TabParamList>();
+
+// Tab Navigator Component
+function MainTabs() {
+  return (
+    <Tab.Navigator
+      screenOptions={{
+        headerShown: false,
+        tabBarActiveTintColor: UI_COLORS.PRIMARY,
+        tabBarInactiveTintColor: '#999',
+        tabBarShowLabel: false,
+        tabBarStyle: {
+          backgroundColor: 'white',
+          borderTopWidth: 1,
+          borderTopColor: '#E0E0E0',
+          paddingTop: 8,
+          paddingBottom: 8,
+          height: 60,
+        },
+      }}
+    >
+      <Tab.Screen
+        name="Home"
+        component={HomeScreen}
+        options={{
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="home-outline" size={24} color={color} />
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="Diary"
+        component={DiaryScreen}
+        options={{
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="book-outline" size={24} color={color} />
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="Friends"
+        component={FriendsScreen}
+        options={{
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="people-outline" size={24} color={color} />
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="Profile"
+        component={ProfileScreen}
+        options={{
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="person-outline" size={24} color={color} />
+          ),
+        }}
+      />
+      <Tab.Screen
+        name="More"
+        component={MoreScreen}
+        options={{
+          tabBarIcon: ({ color, size }) => (
+            <Ionicons name="ellipsis-vertical-outline" size={24} color={color} />
+          ),
+        }}
+      />
+    </Tab.Navigator>
+  );
+}
 
 function App(): React.JSX.Element {
   return (
@@ -24,18 +108,15 @@ function App(): React.JSX.Element {
       <GestureHandlerRootView style={{ flex: 1 }}>
         <NavigationContainer>
           <Stack.Navigator
-            initialRouteName="Home"
+            initialRouteName="MainTabs"
             screenOptions={{
               headerShown: false,
               animation: 'slide_from_right',
             }}
           >
             <Stack.Screen
-              name="Home"
-              component={HomeScreen}
-              options={{
-                title: 'WorkoutTracker',
-              }}
+              name="MainTabs"
+              component={MainTabs}
             />
             <Stack.Screen
               name="Camera"

@@ -9,6 +9,10 @@ class RNMediaPipe: NSObject {
   private let landmarkQueue = DispatchQueue(label: "com.workouttracker.mediapipe.landmarks")
   private var lastProcessedTime: TimeInterval = 0
   private let minTimeBetweenDetections: TimeInterval = 0.033 // ~30 FPS
+  
+  // Debug counters
+  private var noPoseCount = 0
+  private var detectionCount = 0
 
   // Callback for sending results to React Native
   private var onLandmarksDetected: RCTDirectEventBlock?
@@ -135,12 +139,17 @@ extension RNMediaPipe: PoseLandmarkerLiveStreamDelegate {
                       error: Error?) {
 
     if let error = error {
-      print("Pose detection error: \(error)")
+      print("[RNMediaPipe] Pose detection error: \(error)")
       return
     }
 
     guard let result = result, !result.landmarks.isEmpty else {
-      // No pose detected
+      // No pose detected - log occasionally to avoid spam
+      noPoseCount += 1
+      if noPoseCount % 30 == 0 { // Every ~1 second at 30fps
+        print("[RNMediaPipe] No pose detected (count: \(noPoseCount))")
+      }
+      
       DispatchQueue.main.async { [weak self] in
         self?.onLandmarksDetected?([
           "landmarks": [],
@@ -156,6 +165,12 @@ extension RNMediaPipe: PoseLandmarkerLiveStreamDelegate {
     let poseLandmarks = result.landmarks[0]
     let worldLandmarks = result.worldLandmarks[0]
 
+    // Log detection (occasionally to avoid spam)
+    detectionCount += 1
+    if detectionCount % 30 == 0 { // Every ~1 second at 30fps
+      print("[RNMediaPipe] ✅ Pose detected! Landmarks: \(poseLandmarks.count), Timestamp: \(timestampInMilliseconds)")
+    }
+
     let landmarksData: [String: Any] = [
       "landmarks": landmarksToArray(poseLandmarks),
       "worldLandmarks": worldLandmarksToArray(worldLandmarks),
@@ -165,7 +180,15 @@ extension RNMediaPipe: PoseLandmarkerLiveStreamDelegate {
 
     // Send results back to React Native on main thread
     DispatchQueue.main.async { [weak self] in
-      self?.onLandmarksDetected?(landmarksData)
+      guard let self = self else { return }
+      if self.onLandmarksDetected != nil {
+        self.onLandmarksDetected?(landmarksData)
+        if self.detectionCount % 30 == 0 {
+          print("[RNMediaPipe] 📤 Sent landmarks to React Native")
+        }
+      } else {
+        print("[RNMediaPipe] ⚠️ onLandmarksDetected callback is nil!")
+      }
     }
   }
 }

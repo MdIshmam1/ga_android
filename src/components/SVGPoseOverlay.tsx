@@ -1,31 +1,81 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import Svg, { Circle, Line, G } from 'react-native-svg';
 import { Dimensions, StyleSheet, View } from 'react-native';
 import { POSE_CONNECTIONS, PoseLandmarkType } from '../types/pose';
 import { UI_COLORS } from '../utils/constants';
 import type { PoseLandmarks, Landmark } from '../types/pose';
 
-const { width: screenWidth, height: screenHeight } = Dimensions.get('window');
-
 interface SVGPoseOverlayProps {
   landmarks: PoseLandmarks | null;
   width?: number;
   height?: number;
+  orientation?: number; // 0=portrait, 90=landscapeLeft, 180=upsideDown, 270=landscapeRight
 }
 
 const SVGPoseOverlay: React.FC<SVGPoseOverlayProps> = ({
   landmarks,
-  width = screenWidth,
-  height = screenHeight,
+  width,
+  height,
+  orientation = 0,
 }) => {
-  const { landmarkCircles, connectionLines } = useMemo(() => {
+  // Get current screen dimensions (they update with orientation)
+  const [dimensions, setDimensions] = useState(Dimensions.get('window'));
+  
+  useEffect(() => {
+    const subscription = Dimensions.addEventListener('change', ({ window }) => {
+      setDimensions(window);
+    });
+    return () => subscription?.remove();
+  }, []);
+
+  const displayWidth = width ?? dimensions.width;
+  const displayHeight = height ?? dimensions.height;
+
+  const { landmarkCircles, connectionLines, svgWidth, svgHeight } = useMemo(() => {
     if (!landmarks || !landmarks.landmarks || landmarks.landmarks.length === 0) {
-      return { landmarkCircles: [], connectionLines: [] };
+      return { landmarkCircles: [], connectionLines: [], svgWidth: displayWidth, svgHeight: displayHeight };
     }
 
+    // Determine actual display dimensions based on orientation
+    const isLandscape = orientation === 90 || orientation === 270;
+    const finalWidth = isLandscape ? displayHeight : displayWidth;
+    const finalHeight = isLandscape ? displayWidth : displayHeight;
+
     const points = landmarks.landmarks;
-    const circles: JSX.Element[] = [];
-    const lines: JSX.Element[] = [];
+    const circles: React.ReactElement[] = [];
+    const lines: React.ReactElement[] = [];
+
+    // Transform coordinates based on orientation
+    const transformPoint = (x: number, y: number): { x: number; y: number } => {
+      let transformedX = x;
+      let transformedY = y;
+
+      switch (orientation) {
+        case 0: // Portrait (default)
+          transformedX = x * finalWidth;
+          transformedY = y * finalHeight;
+          break;
+        case 90: // Landscape Left (device rotated left)
+          // Rotate 90 degrees clockwise
+          transformedX = (1 - y) * finalWidth;
+          transformedY = x * finalHeight;
+          break;
+        case 180: // Upside Down
+          transformedX = (1 - x) * finalWidth;
+          transformedY = (1 - y) * finalHeight;
+          break;
+        case 270: // Landscape Right (device rotated right)
+          // Rotate 90 degrees counter-clockwise
+          transformedX = y * finalWidth;
+          transformedY = (1 - x) * finalHeight;
+          break;
+        default:
+          transformedX = x * finalWidth;
+          transformedY = y * finalHeight;
+      }
+
+      return { x: transformedX, y: transformedY };
+    };
 
     // Create connection lines
     POSE_CONNECTIONS.forEach(([startIdx, endIdx], index) => {
@@ -46,13 +96,16 @@ const SVGPoseOverlay: React.FC<SVGPoseOverlayProps> = ({
 
       const strokeWidth = minVisibility > 0.5 ? 3 : 2;
 
+      const start = transformPoint(startPoint.x, startPoint.y);
+      const end = transformPoint(endPoint.x, endPoint.y);
+
       lines.push(
         <Line
           key={`connection-${index}`}
-          x1={startPoint.x * width}
-          y1={startPoint.y * height}
-          x2={endPoint.x * width}
-          y2={endPoint.y * height}
+          x1={start.x}
+          y1={start.y}
+          x2={end.x}
+          y2={end.y}
           stroke={strokeColor}
           strokeWidth={strokeWidth}
           strokeLinecap="round"
@@ -70,11 +123,13 @@ const SVGPoseOverlay: React.FC<SVGPoseOverlayProps> = ({
 
       const radius = (point.visibility || 0) > 0.5 ? 4 : 3;
 
+      const transformed = transformPoint(point.x, point.y);
+
       circles.push(
         <Circle
           key={`landmark-${index}`}
-          cx={point.x * width}
-          cy={point.y * height}
+          cx={transformed.x}
+          cy={transformed.y}
           r={radius}
           fill={fillColor}
           stroke="white"
@@ -83,8 +138,8 @@ const SVGPoseOverlay: React.FC<SVGPoseOverlayProps> = ({
       );
     });
 
-    return { landmarkCircles: circles, connectionLines: lines };
-  }, [landmarks, width, height]);
+    return { landmarkCircles: circles, connectionLines: lines, svgWidth: finalWidth, svgHeight: finalHeight };
+  }, [landmarks, displayWidth, displayHeight, orientation]);
 
   if (!landmarks || !landmarks.landmarks) {
     return null;
@@ -92,7 +147,7 @@ const SVGPoseOverlay: React.FC<SVGPoseOverlayProps> = ({
 
   return (
     <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
-      <Svg width={width} height={height} style={StyleSheet.absoluteFillObject}>
+      <Svg width={svgWidth} height={svgHeight} style={StyleSheet.absoluteFillObject}>
         <G>
           {connectionLines}
           {landmarkCircles}
