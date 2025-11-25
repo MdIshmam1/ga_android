@@ -14,6 +14,8 @@ import ProfileScreen from './src/screens/ProfileScreen';
 import MoreScreen from './src/screens/MoreScreen';
 import CameraScreen from './src/screens/CameraScreen';
 import WorkoutHistoryScreen from './src/screens/WorkoutHistoryScreen';
+import ChallengeModeScreen from './src/screens/ChallengeModeScreen';
+import DailyChallengeScreen from './src/screens/DailyChallengeScreen';
 import { UI_COLORS } from './src/utils/constants';
 
 // Types
@@ -21,6 +23,8 @@ export type RootStackParamList = {
   MainTabs: undefined;
   Camera: undefined;
   WorkoutHistory: undefined;
+  ChallengeMode: undefined;
+  DailyChallenge: undefined;
 };
 
 export type TabParamList = {
@@ -132,6 +136,22 @@ function App(): React.JSX.Element {
               component={WorkoutHistoryScreen}
               options={{
                 title: 'Workout History',
+              }}
+            />
+            <Stack.Screen
+              name="ChallengeMode"
+              component={ChallengeModeScreen}
+              options={{
+                title: 'Challenge a Friend',
+                presentation: 'modal',
+              }}
+            />
+            <Stack.Screen
+              name="DailyChallenge"
+              component={DailyChallengeScreen}
+              options={{
+                title: 'Daily Challenge',
+                presentation: 'modal',
               }}
             />
           </Stack.Navigator>

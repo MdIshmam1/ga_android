@@ -109,8 +109,7 @@ const HomeScreen: React.FC = () => {
             <TouchableOpacity
               style={styles.secondaryButton}
               onPress={() => {
-                // TODO: Implement Daily Challenge
-                console.log('Daily Challenge - to be implemented');
+                navigation.navigate('DailyChallenge' as never);
               }}
               activeOpacity={0.8}
             >
@@ -124,8 +123,7 @@ const HomeScreen: React.FC = () => {
             <TouchableOpacity
               style={styles.secondaryButton}
               onPress={() => {
-                // TODO: Implement Challenge a Friend
-                console.log('Challenge a Friend - to be implemented');
+                navigation.navigate('ChallengeMode' as never);
               }}
               activeOpacity={0.8}
             >
@@ -138,13 +136,8 @@ const HomeScreen: React.FC = () => {
           </View>
         </View>
 
-
-        {/* Quote Section */}
-        <View style={styles.quoteSection}>
-          <Text style={styles.quoteText}>
-            Action is the fundamental key behind all success
-          </Text>
-        </View>
+        {/* Spacing between Record Workout and secondary buttons */}
+        <View style={styles.buttonSpacing} />
 
         {/* Available Exercises Section */}
         <View style={styles.section}>
@@ -155,27 +148,20 @@ const HomeScreen: React.FC = () => {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.exercisesContainer}
           >
-            {EXERCISES.map((exercise) => (
+            {EXERCISES.filter(exercise => exercise.id === 'squat' || exercise.id === 'pushup').map((exercise) => (
               <View
                 key={exercise.id}
-                style={[styles.exerciseCard, { width: EXERCISE_CARD_WIDTH }]}
+                style={styles.exerciseCard}
               >
-                {/* Exercise Icon Bubble */}
-                <View style={styles.iconBubble}>
-                  <Ionicons
-                    name={getExerciseIcon(exercise.id)}
-                    size={24}
-                    color={UI_COLORS.PRIMARY}
-                  />
-                </View>
-                
                 {/* Exercise Name */}
-                <Text style={styles.exerciseName} numberOfLines={2}>
+                <Text style={styles.exerciseName}>
                   {exercise.name}
                 </Text>
               </View>
             ))}
           </ScrollView>
+          
+          <Text style={styles.moreExercisesNote}>More exercises coming soon</Text>
         </View>
       </View>
         </SafeAreaView>
@@ -251,7 +237,10 @@ const styles = StyleSheet.create({
     color: UI_COLORS.WARNING,
   },
   buttonsSection: {
-    marginBottom: 12,
+    marginBottom: 0,
+  },
+  buttonSpacing: {
+    height: 30,
   },
   mainButton: {
     backgroundColor: '#FF6B35', // Orange color
@@ -312,19 +301,6 @@ const styles = StyleSheet.create({
     color: UI_COLORS.SECONDARY,
     lineHeight: 20,
   },
-  quoteSection: {
-    marginBottom: 12,
-    paddingHorizontal: 10,
-  },
-  quoteText: {
-    fontSize: 14,
-    fontStyle: 'italic',
-    color: UI_COLORS.DARK,
-    textAlign: 'center',
-    lineHeight: 20,
-    opacity: 0.9,
-    fontWeight: '500',
-  },
   section: {
     marginBottom: 0,
   },
@@ -339,11 +315,13 @@ const styles = StyleSheet.create({
   },
   exerciseCard: {
     backgroundColor: 'white',
-    borderRadius: 16,
-    padding: 8,
+    borderRadius: 12,
+    paddingVertical: 20,
+    paddingHorizontal: 24,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 90,
+    minHeight: 60,
+    minWidth: 120,
     shadowColor: UI_COLORS.PRIMARY,
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.1,
@@ -353,28 +331,20 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: UI_COLORS.LIGHT,
   },
-  iconBubble: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: UI_COLORS.PRIMARY_LIGHT + '20',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 4,
-    borderWidth: 2,
-    borderColor: UI_COLORS.PRIMARY,
-    shadowColor: UI_COLORS.PRIMARY,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 2,
-  },
   exerciseName: {
-    fontSize: 10,
+    fontSize: 16,
     fontWeight: '600',
     color: UI_COLORS.DARK,
     textAlign: 'center',
-    lineHeight: 12,
+    lineHeight: 20,
+  },
+  moreExercisesNote: {
+    fontSize: 12,
+    color: UI_COLORS.DARK,
+    textAlign: 'center',
+    marginTop: 12,
+    opacity: 0.6,
+    fontStyle: 'italic',
   },
 });
 

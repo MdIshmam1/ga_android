@@ -9,6 +9,7 @@ import {
   TextInput,
   TouchableOpacity,
 } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { UI_COLORS } from '../utils/constants';
 import GradientBackground from '../components/GradientBackground';
@@ -28,6 +29,7 @@ interface Group {
 }
 
 const FriendsScreen: React.FC = () => {
+  const navigation = useNavigation();
   const [searchQuery, setSearchQuery] = useState('');
 
   // Sample friends
@@ -113,6 +115,14 @@ const FriendsScreen: React.FC = () => {
                       <Text style={styles.streakText}>{friend.streak} day streak</Text>
                     </View>
                   </View>
+                  <TouchableOpacity
+                    style={styles.challengeButton}
+                    onPress={() => navigation.navigate('ChallengeMode' as never)}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons name="trophy-outline" size={18} color={UI_COLORS.PRIMARY} />
+                    <Text style={styles.challengeButtonText}>Challenge</Text>
+                  </TouchableOpacity>
                 </View>
               </View>
             ))}
@@ -131,6 +141,14 @@ const FriendsScreen: React.FC = () => {
                     <Text style={styles.groupName}>{group.name}</Text>
                     <Text style={styles.groupMembers}>{group.memberCount} members</Text>
                   </View>
+                  <TouchableOpacity
+                    style={styles.challengeButton}
+                    onPress={() => navigation.navigate('ChallengeMode' as never)}
+                    activeOpacity={0.8}
+                  >
+                    <Ionicons name="trophy-outline" size={18} color={UI_COLORS.PRIMARY} />
+                    <Text style={styles.challengeButtonText}>Challenge</Text>
+                  </TouchableOpacity>
                 </View>
               </View>
             ))}
@@ -223,6 +241,7 @@ const styles = StyleSheet.create({
   friendInfo: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
   },
   avatarContainer: {
     position: 'relative',
@@ -285,6 +304,7 @@ const styles = StyleSheet.create({
   groupInfo: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
   },
   groupAvatar: {
     width: 50,
@@ -310,6 +330,22 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: UI_COLORS.DARK,
     opacity: 0.6,
+  },
+  challengeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: UI_COLORS.PRIMARY + '15',
+    borderRadius: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    gap: 6,
+    borderWidth: 1,
+    borderColor: UI_COLORS.PRIMARY + '30',
+  },
+  challengeButtonText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: UI_COLORS.PRIMARY,
   },
 });
 

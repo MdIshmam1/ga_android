@@ -22,7 +22,10 @@ const ProfileScreen: React.FC = () => {
   const [longestStreak, setLongestStreak] = useState<number>(0);
   const [refreshing, setRefreshing] = useState(false);
   const [username, setUsername] = useState<string>('User'); // TODO: Load from user settings
-  const [expandedExercises, setExpandedExercises] = useState<Set<string>>(new Set());
+  const [expandedAchievements, setExpandedAchievements] = useState<Set<string>>(new Set());
+  const [height, setHeight] = useState<string>(''); // TODO: Load from user settings
+  const [weight, setWeight] = useState<string>(''); // TODO: Load from user settings
+  const [gender, setGender] = useState<string>(''); // TODO: Load from user settings
 
   useEffect(() => {
     loadProfileData();
@@ -43,13 +46,13 @@ const ProfileScreen: React.FC = () => {
     }
   };
 
-  const toggleExercise = (exerciseId: string) => {
-    setExpandedExercises(prev => {
+  const toggleAchievement = (achievementType: string) => {
+    setExpandedAchievements(prev => {
       const newSet = new Set(prev);
-      if (newSet.has(exerciseId)) {
-        newSet.delete(exerciseId);
+      if (newSet.has(achievementType)) {
+        newSet.delete(achievementType);
       } else {
-        newSet.add(exerciseId);
+        newSet.add(achievementType);
       }
       return newSet;
     });
@@ -110,6 +113,37 @@ const ProfileScreen: React.FC = () => {
               </View>
             </View>
           </View>
+
+          {/* User Details */}
+          <View style={styles.userDetailsCard}>
+            <View style={styles.userDetailRow}>
+              <Ionicons name="resize-outline" size={20} color={UI_COLORS.PRIMARY} />
+              <Text style={styles.userDetailLabel}>Height:</Text>
+              <Text style={styles.userDetailValue}>{height || 'Not set'}</Text>
+            </View>
+            <View style={styles.userDetailRow}>
+              <Ionicons name="scale-outline" size={20} color={UI_COLORS.PRIMARY} />
+              <Text style={styles.userDetailLabel}>Weight:</Text>
+              <Text style={styles.userDetailValue}>{weight || 'Not set'}</Text>
+            </View>
+            <View style={styles.userDetailRow}>
+              <Ionicons name="person-outline" size={20} color={UI_COLORS.PRIMARY} />
+              <Text style={styles.userDetailLabel}>Gender:</Text>
+              <Text style={styles.userDetailValue}>{gender || 'Not set'}</Text>
+            </View>
+          </View>
+        </View>
+
+        {/* Active Challenges Section */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Active Challenges</Text>
+          <View style={styles.emptyState}>
+            <Ionicons name="trophy-outline" size={48} color={UI_COLORS.LIGHT} />
+            <Text style={styles.emptyStateText}>
+              No active challenges{'\n'}
+              Start a challenge from the Home or Friends page
+            </Text>
+          </View>
         </View>
 
         {/* Achievements Section */}
@@ -125,58 +159,110 @@ const ProfileScreen: React.FC = () => {
             <Text style={styles.streakValue}>{longestStreak} days</Text>
           </View>
 
-          {EXERCISES.map((exercise) => {
-            const achievement = getAchievementForExercise(exercise.id);
-            const runningTotal = achievement?.runningTotal || 0;
-            const oneSetMax = achievement?.oneSetMax || 0;
-            const singleDayMax = achievement?.singleDayMax || 0;
-            const isExpanded = expandedExercises.has(exercise.id);
+          {/* Running Totals */}
+          <View style={styles.achievementCard}>
+            <TouchableOpacity
+              style={styles.achievementHeader}
+              onPress={() => toggleAchievement('runningTotal')}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.exerciseName}>Running Totals</Text>
+              <Ionicons
+                name={expandedAchievements.has('runningTotal') ? 'chevron-up' : 'chevron-down'}
+                size={20}
+                color={UI_COLORS.DARK}
+              />
+            </TouchableOpacity>
 
-            return (
-              <View key={exercise.id} style={styles.achievementCard}>
-                <TouchableOpacity
-                  style={styles.achievementHeader}
-                  onPress={() => toggleExercise(exercise.id)}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.exerciseName}>{exercise.name}</Text>
-                  <Ionicons
-                    name={isExpanded ? 'chevron-up' : 'chevron-down'}
-                    size={20}
-                    color={UI_COLORS.DARK}
-                  />
-                </TouchableOpacity>
-
-                {isExpanded && (
-                  <View style={styles.statsContainer}>
-                    {/* Running Total */}
-                    <View style={styles.statItem}>
-                      <Text style={styles.statLabel}>Running Total</Text>
+            {expandedAchievements.has('runningTotal') && (
+              <View style={styles.statsContainer}>
+                {['pushup', 'squat'].map((exerciseId) => {
+                  const achievement = getAchievementForExercise(exerciseId);
+                  const value = achievement?.runningTotal || 0;
+                  return (
+                    <View key={exerciseId} style={styles.statItem}>
+                      <Text style={styles.statLabel}>
+                        {exerciseId === 'pushup' ? 'Push-up' : 'Squat'}
+                      </Text>
                       <Text style={styles.statValue}>
-                        {formatValue(exercise.id, runningTotal)}
+                        {formatValue(exerciseId, value)}
                       </Text>
                     </View>
-
-                    {/* 1 Set Max */}
-                    <View style={styles.statItem}>
-                      <Text style={styles.statLabel}>1 Set Max</Text>
-                      <Text style={[styles.statValue, styles.highlightValue]}>
-                        {formatValue(exercise.id, oneSetMax)}
-                      </Text>
-                    </View>
-
-                    {/* Single Day Max */}
-                    <View style={styles.statItem}>
-                      <Text style={styles.statLabel}>Single Day Max</Text>
-                      <Text style={[styles.statValue, styles.highlightValue]}>
-                        {formatValue(exercise.id, singleDayMax)}
-                      </Text>
-                    </View>
-                  </View>
-                )}
+                  );
+                })}
               </View>
-            );
-          })}
+            )}
+          </View>
+
+          {/* 1 Set Max */}
+          <View style={styles.achievementCard}>
+            <TouchableOpacity
+              style={styles.achievementHeader}
+              onPress={() => toggleAchievement('oneSetMax')}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.exerciseName}>1 Set Max</Text>
+              <Ionicons
+                name={expandedAchievements.has('oneSetMax') ? 'chevron-up' : 'chevron-down'}
+                size={20}
+                color={UI_COLORS.DARK}
+              />
+            </TouchableOpacity>
+
+            {expandedAchievements.has('oneSetMax') && (
+              <View style={styles.statsContainer}>
+                {['pushup', 'squat'].map((exerciseId) => {
+                  const achievement = getAchievementForExercise(exerciseId);
+                  const value = achievement?.oneSetMax || 0;
+                  return (
+                    <View key={exerciseId} style={styles.statItem}>
+                      <Text style={styles.statLabel}>
+                        {exerciseId === 'pushup' ? 'Push-up' : 'Squat'}
+                      </Text>
+                      <Text style={[styles.statValue, value > 0 && styles.highlightValue]}>
+                        {formatValue(exerciseId, value)}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+
+          {/* Single Day Max */}
+          <View style={styles.achievementCard}>
+            <TouchableOpacity
+              style={styles.achievementHeader}
+              onPress={() => toggleAchievement('singleDayMax')}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.exerciseName}>Single Day Max</Text>
+              <Ionicons
+                name={expandedAchievements.has('singleDayMax') ? 'chevron-up' : 'chevron-down'}
+                size={20}
+                color={UI_COLORS.DARK}
+              />
+            </TouchableOpacity>
+
+            {expandedAchievements.has('singleDayMax') && (
+              <View style={styles.statsContainer}>
+                {['pushup', 'squat'].map((exerciseId) => {
+                  const achievement = getAchievementForExercise(exerciseId);
+                  const value = achievement?.singleDayMax || 0;
+                  return (
+                    <View key={exerciseId} style={styles.statItem}>
+                      <Text style={styles.statLabel}>
+                        {exerciseId === 'pushup' ? 'Push-up' : 'Squat'}
+                      </Text>
+                      <Text style={[styles.statValue, value > 0 && styles.highlightValue]}>
+                        {formatValue(exerciseId, value)}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </View>
 
           {achievements.length === 0 && (
             <View style={styles.emptyState}>
@@ -256,6 +342,35 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
     color: UI_COLORS.WARNING,
+  },
+  userDetailsCard: {
+    backgroundColor: 'white',
+    borderRadius: 12,
+    padding: 16,
+    marginTop: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    elevation: 2,
+    gap: 12,
+  },
+  userDetailRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  userDetailLabel: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: UI_COLORS.DARK,
+    minWidth: 70,
+  },
+  userDetailValue: {
+    fontSize: 14,
+    color: UI_COLORS.DARK,
+    opacity: 0.7,
+    flex: 1,
   },
   section: {
     marginBottom: 20,
