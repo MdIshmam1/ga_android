@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { supabase } from './supabase';
 
 export interface DailyChallenge {
   squatReps: number | null;
@@ -6,16 +6,55 @@ export interface DailyChallenge {
   lastUpdated: number; // timestamp
 }
 
-const DAILY_CHALLENGE_KEY = '@daily_challenge';
-
 class DailyChallengeService {
+  private currentUserId: string | null = null;
+
+  async initialize() {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user) {
+      this.currentUserId = user.id;
+    }
+  }
+
   async getDailyChallenge(): Promise<DailyChallenge | null> {
+    if (!this.currentUserId) {
+      await this.initialize();
+    }
+    if (!this.currentUserId) return null;
+
     try {
-      const data = await AsyncStorage.getItem(DAILY_CHALLENGE_KEY);
-      if (data) {
-        return JSON.parse(data);
+      // Get exercise IDs
+      const { data: exercises } = await supabase
+        .from('exercises')
+        .select('id, slug')
+        .in('slug', ['squat', 'pushup']);
+
+      if (!exercises || exercises.length === 0) {
+        return null;
       }
-      return null;
+
+      const squatExercise = exercises.find(e => e.slug === 'squat');
+      const pushupExercise = exercises.find(e => e.slug === 'pushup');
+
+      // Get daily challenge settings for user
+      const { data: settings } = await supabase
+        .from('daily_challenge_settings')
+        .select('*')
+        .eq('user_id', this.currentUserId)
+        .in('exercise_id', exercises.map(e => e.id));
+
+      if (!settings || settings.length === 0) {
+        return null;
+      }
+
+      const squatSetting = settings.find(s => s.exercise_id === squatExercise?.id);
+      const pushupSetting = settings.find(s => s.exercise_id === pushupExercise?.id);
+
+      return {
+        squatReps: squatSetting?.target_reps || null,
+        pushupReps: pushupSetting?.target_reps || null,
+        lastUpdated: Date.now(),
+      };
     } catch (error) {
       console.error('[DailyChallengeService] Error getting daily challenge:', error);
       return null;
@@ -23,12 +62,60 @@ class DailyChallengeService {
   }
 
   async setDailyChallenge(challenge: DailyChallenge): Promise<void> {
+    if (!this.currentUserId) {
+      await this.initialize();
+    }
+    if (!this.currentUserId) {
+      throw new Error('No user logged in');
+    }
+
     try {
-      const data = {
-        ...challenge,
-        lastUpdated: Date.now(),
-      };
-      await AsyncStorage.setItem(DAILY_CHALLENGE_KEY, JSON.stringify(data));
+      // Get exercise IDs
+      const { data: exercises } = await supabase
+        .from('exercises')
+        .select('id, slug')
+        .in('slug', ['squat', 'pushup']);
+
+      if (!exercises || exercises.length === 0) {
+        throw new Error('Exercises not found');
+      }
+
+      const squatExercise = exercises.find(e => e.slug === 'squat');
+      const pushupExercise = exercises.find(e => e.slug === 'pushup');
+
+      // Delete existing settings
+      await supabase
+        .from('daily_challenge_settings')
+        .delete()
+        .eq('user_id', this.currentUserId)
+        .in('exercise_id', exercises.map(e => e.id));
+
+      // Insert new settings
+      const newSettings: Array<{ user_id: string; exercise_id: string; target_reps: number }> = [];
+
+      if (challenge.squatReps !== null && squatExercise) {
+        newSettings.push({
+          user_id: this.currentUserId,
+          exercise_id: squatExercise.id,
+          target_reps: challenge.squatReps,
+        });
+      }
+
+      if (challenge.pushupReps !== null && pushupExercise) {
+        newSettings.push({
+          user_id: this.currentUserId,
+          exercise_id: pushupExercise.id,
+          target_reps: challenge.pushupReps,
+        });
+      }
+
+      if (newSettings.length > 0) {
+        const { error } = await supabase
+          .from('daily_challenge_settings')
+          .insert(newSettings);
+
+        if (error) throw error;
+      }
     } catch (error) {
       console.error('[DailyChallengeService] Error setting daily challenge:', error);
       throw error;
@@ -51,8 +138,30 @@ class DailyChallengeService {
   }
 
   async clearDailyChallenge(): Promise<void> {
+    if (!this.currentUserId) {
+      await this.initialize();
+    }
+    if (!this.currentUserId) {
+      throw new Error('No user logged in');
+    }
+
     try {
-      await AsyncStorage.removeItem(DAILY_CHALLENGE_KEY);
+      // Get exercise IDs
+      const { data: exercises } = await supabase
+        .from('exercises')
+        .select('id, slug')
+        .in('slug', ['squat', 'pushup']);
+
+      if (!exercises || exercises.length === 0) {
+        return;
+      }
+
+      // Delete all daily challenge settings for user
+      await supabase
+        .from('daily_challenge_settings')
+        .delete()
+        .eq('user_id', this.currentUserId)
+        .in('exercise_id', exercises.map(e => e.id));
     } catch (error) {
       console.error('[DailyChallengeService] Error clearing daily challenge:', error);
       throw error;

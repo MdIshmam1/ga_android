@@ -16,8 +16,10 @@ import MediaPipeModule from '../native/MediaPipeModule';
 import SVGPoseOverlay from '../components/SVGPoseOverlay';
 import { UI_COLORS, EXERCISES } from '../utils/constants';
 import type { PoseLandmarks } from '../types/pose';
+import { PoseLandmarkType } from '../types/pose';
 import { ExerciseManager } from '../services/ExerciseManager';
-import { workoutTrackingService } from '../services/WorkoutTrackingService';
+import { supabaseWorkoutService } from '../services/SupabaseWorkoutService';
+import { transformLandmarksForOrientation } from '../utils/poseUtils';
 
 const { width: screenWidth, height: screenHeight } = Dimensions.get('window');
 
@@ -35,21 +37,29 @@ const CameraScreen: React.FC = () => {
   const [previousRepCount, setPreviousRepCount] = useState(0);
   const [exerciseConfidence, setExerciseConfidence] = useState(0);
   const [exercisePhase, setExercisePhase] = useState<string>('rest');
-  const [formScore, setFormScore] = useState(100);
   const [poseLandmarks, setPoseLandmarks] = useState<PoseLandmarks | null>(null);
   const [orientation, setOrientation] = useState<number>(0); // 0=portrait, 90=landscapeLeft, 180=upsideDown, 270=landscapeRight
   const [currentExerciseId, setCurrentExerciseId] = useState<string | null>(null);
   const [lastPoseDetectedTime, setLastPoseDetectedTime] = useState<number>(0);
+  
+  // Stance detection state (new)
+  const [isProperStance, setIsProperStance] = useState(false);
+  const [stanceStatus, setStanceStatus] = useState<string>('WAITING_FOR_STANCE');
+  const [stanceMessage, setStanceMessage] = useState<string | null>(null);
 
   useEffect(() => {
     // Start camera when component mounts
     cameraRef.current?.startCamera();
-    // Reset workout session when camera starts
-    workoutTrackingService.resetSession();
+    // Initialize and reset workout session when camera starts
+    supabaseWorkoutService.initialize().then(() => {
+      supabaseWorkoutService.resetSession();
+    });
 
     return () => {
       // Stop camera when component unmounts
       cameraRef.current?.stopCamera();
+      // End workout session when leaving camera
+      supabaseWorkoutService.endWorkoutSession();
     };
   }, []);
 
@@ -75,11 +85,25 @@ const CameraScreen: React.FC = () => {
     if (landmarks.hasPose && landmarks.landmarks && landmarks.landmarks.length > 0) {
       // Update activity time for workout tracking
       const now = Date.now();
-      workoutTrackingService.updateActivity(now);
+      supabaseWorkoutService.updateActivity(now);
       setLastPoseDetectedTime(now);
 
-      // Process exercise detection
+      // Note: MediaPipe coordinates are normalized (0-1) and relative to image buffer
+      // For detection, we use raw coordinates (they're consistent regardless of screen orientation)
+      // The detector uses absolute values and ratios, so it works in any orientation
+      
+      // Process exercise detection with raw landmarks
       const detectionResult = exerciseManager.processFrame(landmarks.landmarks);
+      
+      // ========== EXTRACT STANCE INFO (new) ==========
+      const metadata = detectionResult.metadata || {};
+      const properStance = metadata.isProperStance ?? false;
+      const status = metadata.stanceStatus ?? 'WAITING_FOR_STANCE';
+      const message = metadata.message ?? null;
+      
+      setIsProperStance(properStance);
+      setStanceStatus(status);
+      setStanceMessage(message);
       
       // Update detected exercise
       if (detectionResult.detectedExercise) {
@@ -107,37 +131,21 @@ const CameraScreen: React.FC = () => {
         const exerciseId = detectionResult.detectedExercise.id;
         const exerciseName = detectionResult.detectedExercise.name;
         
-        // For plank, record time periodically (every second)
-        if (exerciseId === 'plank') {
-          const timeSeconds = detectionResult.repCount; // For plank, repCount is actually seconds
-          // Record time every second
-          if (timeSeconds > prevRepCount && Math.floor(timeSeconds) > Math.floor(prevRepCount)) {
-            const timeIncrement = Math.floor(timeSeconds) - Math.floor(prevRepCount);
-            workoutTrackingService.recordTime(exerciseId, exerciseName, timeIncrement, now);
-            console.log(`⏱️ [CameraScreen] Plank time: ${timeSeconds}s`);
-          }
-        } else {
-          // Record rep increment when rep count increases
-          if (detectionResult.repCount > prevRepCount) {
-            workoutTrackingService.recordRep(
-              exerciseId,
-              exerciseName,
-              detectionResult.repCount,
-              prevRepCount,
-              now
-            );
-            console.log(`🎉 [CameraScreen] Rep count updated: ${prevRepCount} → ${detectionResult.repCount}`);
-          }
+        // Record rep increment when rep count increases
+        if (detectionResult.repCount > prevRepCount) {
+          supabaseWorkoutService.recordRep(
+            exerciseId,
+            exerciseName,
+            detectionResult.repCount,
+            prevRepCount,
+            now
+          );
+          console.log(`🎉 [CameraScreen] Rep count updated: ${prevRepCount} → ${detectionResult.repCount}`);
         }
       }
       
       // Update phase for debugging
       setExercisePhase(detectionResult.phase);
-      
-      // Update form score based on landmark confidence
-      const avgConfidence = landmarks.landmarks.reduce((acc, l) =>
-        acc + (l.visibility || 0), 0) / landmarks.landmarks.length;
-      setFormScore(Math.round(avgConfidence * 100));
     } else {
       // No pose detected
       if (landmarks.hasPose === false) {
@@ -151,6 +159,8 @@ const CameraScreen: React.FC = () => {
       setDetectedExercise('None');
       setExerciseConfidence(0);
       setExercisePhase('rest');
+      setIsProperStance(false);
+      setStanceStatus('WAITING_FOR_STANCE');
     }
   };
 
@@ -181,14 +191,23 @@ const CameraScreen: React.FC = () => {
     cameraRef.current?.flipCamera();
   };
 
+  // Simplify phase to only show UP or DOWN
+  const getSimplifiedPhase = (phase: string): string => {
+    if (phase === 'down') {
+      return 'DOWN';
+    }
+    // 'up', 'transition', 'rest' all show as 'UP'
+    return 'UP';
+  };
+
   const getPhaseColor = (phase: string) => {
-    switch (phase) {
-      case 'up':
+    // Use simplified phase for color
+    const simplified = getSimplifiedPhase(phase);
+    switch (simplified) {
+      case 'UP':
         return { color: UI_COLORS.SUCCESS };
-      case 'down':
+      case 'DOWN':
         return { color: UI_COLORS.WARNING };
-      case 'transition':
-        return { color: UI_COLORS.PRIMARY };
       default:
         return { color: 'rgba(255, 255, 255, 0.5)' };
     }
@@ -219,6 +238,36 @@ const CameraScreen: React.FC = () => {
     );
   };
 
+  // Get stance indicator info
+  const getStanceIndicator = () => {
+    if (stanceStatus === 'WAITING_FOR_STANCE') {
+      return {
+        color: '#FFA500', // Orange for warning
+        text: 'Adjust Position',
+        showMessage: true,
+      };
+    } else if (stanceStatus === 'CALIBRATING') {
+      return {
+        color: '#00E676', // Green
+        text: 'Calibrating...',
+        showMessage: false,
+      };
+    } else if (stanceStatus === 'READY') {
+      return {
+        color: '#00E676', // Green
+        text: 'Ready',
+        showMessage: false,
+      };
+    }
+    return {
+      color: 'rgba(255, 255, 255, 0.5)',
+      text: '',
+      showMessage: false,
+    };
+  };
+
+  const stanceIndicator = getStanceIndicator();
+
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor="black" />
@@ -239,8 +288,22 @@ const CameraScreen: React.FC = () => {
         }}
       />
 
-      {/* Pose Overlay */}
-      <SVGPoseOverlay landmarks={poseLandmarks} orientation={orientation} />
+      {/* Pose Overlay - now with stance-aware coloring */}
+      <SVGPoseOverlay 
+        landmarks={poseLandmarks} 
+        orientation={orientation}
+        isProperStance={isProperStance}
+      />
+
+      {/* Stance Guidance Message - shows when user needs to adjust position */}
+      {stanceIndicator.showMessage && stanceMessage && (
+        <View style={styles.stanceMessageContainer}>
+          <View style={styles.stanceMessageBox}>
+            <Text style={styles.stanceMessageIcon}>↻</Text>
+            <Text style={styles.stanceMessageText}>{stanceMessage}</Text>
+          </View>
+        </View>
+      )}
 
       {/* UI Overlay */}
       <SafeAreaView style={styles.uiContainer}>
@@ -269,20 +332,24 @@ const CameraScreen: React.FC = () => {
               <Text style={styles.statLabel}>Reps</Text>
               <Text style={[styles.statValue, styles.repValue]}>{repCount}</Text>
             </View>
-            <View style={styles.statItem}>
-              <Text style={styles.statLabel}>Form</Text>
-              <Text style={[styles.statValue, { color: formScore > 80 ? UI_COLORS.SUCCESS : UI_COLORS.WARNING }]}>
-                {formScore}%
-              </Text>
-            </View>
           </View>
           
-          {/* Phase indicator - only show when exercise is detected */}
-          {detectedExercise !== 'None' && (
+          {/* Stance Status Indicator */}
+          {stanceStatus && (
+            <View style={[styles.stanceIndicator, { borderColor: stanceIndicator.color }]}>
+              <View style={[styles.stanceStatusDot, { backgroundColor: stanceIndicator.color }]} />
+              <Text style={[styles.stanceStatusText, { color: stanceIndicator.color }]}>
+                {stanceIndicator.text}
+              </Text>
+            </View>
+          )}
+          
+          {/* Phase indicator - only show when exercise is detected and ready */}
+          {detectedExercise !== 'None' && stanceStatus === 'READY' && (
             <View style={styles.phaseIndicator}>
               <Text style={styles.phaseLabel}>Phase:</Text>
               <Text style={[styles.phaseValue, getPhaseColor(exercisePhase)]}>
-                {exercisePhase.toUpperCase()}
+                {getSimplifiedPhase(exercisePhase)}
               </Text>
             </View>
           )}
@@ -305,6 +372,14 @@ const CameraScreen: React.FC = () => {
               <View style={[styles.recordButtonInner, isRecording && styles.recordButtonInnerActive]} />
             </TouchableOpacity>
           </View>
+
+          {!isRecording && (
+            <View style={styles.recordingTip}>
+              <Text style={styles.recordingTipText}>
+                💡 Tap to start recording • Place phone against wall or on tripod for best results
+              </Text>
+            </View>
+          )}
 
           {isRecording && (
             <View style={styles.recordingIndicator}>
@@ -336,6 +411,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     paddingHorizontal: 20,
     paddingTop: 10,
+    flexWrap: 'wrap',
   },
   topButton: {
     width: 44,
@@ -357,6 +433,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 20,
     marginBottom: 10,
+  },
+  stanceIndicator: {
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    borderRadius: 15,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    gap: 6,
+  },
+  stanceStatusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  stanceStatusText: {
+    fontSize: 12,
+    fontWeight: '600',
   },
   phaseIndicator: {
     backgroundColor: 'rgba(0, 0, 0, 0.5)',
@@ -438,6 +533,20 @@ const styles = StyleSheet.create({
     color: 'white',
     fontSize: 14,
   },
+  recordingTip: {
+    marginTop: 15,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    borderRadius: 15,
+    maxWidth: '90%',
+  },
+  recordingTipText: {
+    color: 'rgba(255, 255, 255, 0.9)',
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
   confidenceText: {
     fontSize: 12,
     color: 'rgba(255, 255, 255, 0.7)',
@@ -453,6 +562,35 @@ const styles = StyleSheet.create({
     textShadowColor: UI_COLORS.SUCCESS + '80',
     textShadowOffset: { width: 0, height: 2 },
     textShadowRadius: 4,
+  },
+  // Stance guidance message styles
+  stanceMessageContainer: {
+    position: 'absolute',
+    top: '40%',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    zIndex: 100,
+  },
+  stanceMessageBox: {
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+    borderRadius: 20,
+    paddingHorizontal: 24,
+    paddingVertical: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderWidth: 1,
+    borderColor: '#FFA500',
+  },
+  stanceMessageIcon: {
+    fontSize: 24,
+    color: '#FFA500',
+  },
+  stanceMessageText: {
+    color: 'white',
+    fontSize: 16,
+    fontWeight: '500',
   },
 });
 

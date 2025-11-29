@@ -11,7 +11,7 @@ import {
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { UI_COLORS } from '../utils/constants';
 import DatePicker from '../components/DatePicker';
-import { workoutTrackingService, WorkoutRecord } from '../services/WorkoutTrackingService';
+import { supabaseWorkoutService, WorkoutRecord } from '../services/SupabaseWorkoutService';
 import GradientBackground from '../components/GradientBackground';
 import SwipeableScreen from '../components/SwipeableScreen';
 
@@ -25,7 +25,9 @@ const DiaryScreen: React.FC = () => {
 
   const loadWorkouts = async () => {
     try {
-      const workouts = await workoutTrackingService.getWorkoutsForDate(selectedDate);
+      // Initialize service if needed
+      await supabaseWorkoutService.initialize();
+      const workouts = await supabaseWorkoutService.getWorkoutsForDate(selectedDate);
       setWorkoutEntries(workouts);
     } catch (error) {
       console.error('[DiaryScreen] Error loading workouts:', error);
@@ -43,15 +45,6 @@ const DiaryScreen: React.FC = () => {
   };
 
   const formatValue = (exerciseId: string, value: number): string => {
-    if (exerciseId === 'plank') {
-      // For plank, show time in seconds
-      const minutes = Math.floor(value / 60);
-      const seconds = value % 60;
-      if (minutes > 0) {
-        return `${minutes}m ${seconds}s`;
-      }
-      return `${seconds}s`;
-    }
     return `${value} reps`;
   };
 
@@ -134,9 +127,7 @@ const DiaryScreen: React.FC = () => {
                     <Text style={styles.statValue}>{group.setNumber}</Text>
                   </View>
                   <View style={styles.statItem}>
-                    <Text style={styles.statLabel}>
-                      {group.exerciseId === 'plank' ? 'Time' : 'Reps'}
-                    </Text>
+                    <Text style={styles.statLabel}>Reps</Text>
                     <Text style={styles.statValue}>
                       {formatValue(group.exerciseId, group.total)}
                     </Text>

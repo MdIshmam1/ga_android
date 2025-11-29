@@ -12,8 +12,12 @@ import Ionicons from 'react-native-vector-icons/Ionicons';
 import { UI_COLORS } from '../utils/constants';
 import GradientBackground from '../components/GradientBackground';
 import SwipeableScreen from '../components/SwipeableScreen';
+import { useAuth } from '../contexts/AuthContext';
+import { Alert } from 'react-native';
 
 const MoreScreen: React.FC = () => {
+  const { signOut } = useAuth();
+
   const handleProfileInformation = () => {
     // TODO: Implement Profile Information
     console.log('Profile Information - to be implemented');
@@ -35,8 +39,27 @@ const MoreScreen: React.FC = () => {
   };
 
   const handleLogout = () => {
-    // TODO: Implement Logout
-    console.log('Logout - to be implemented');
+    Alert.alert(
+      'Sign Out',
+      'Are you sure you want to sign out?',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Sign Out',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              console.log('[MoreScreen] Sign out initiated');
+              await signOut();
+              console.log('[MoreScreen] Sign out completed');
+            } catch (error) {
+              console.error('[MoreScreen] Sign out error:', error);
+              Alert.alert('Error', 'Failed to sign out. Please try again.');
+            }
+          },
+        },
+      ]
+    );
   };
 
   return (

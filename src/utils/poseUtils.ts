@@ -214,6 +214,56 @@ export function isPersonInFrame(landmarks: Landmark[]): boolean {
 }
 
 /**
+ * Transform landmark coordinates based on device orientation
+ * MediaPipe returns coordinates relative to image buffer, which may not match screen orientation
+ * @param landmarks - Array of landmarks to transform
+ * @param orientation - Device orientation: 0=portrait, 90=landscapeLeft, 180=upsideDown, 270=landscapeRight
+ * @returns Transformed landmarks array
+ */
+export function transformLandmarksForOrientation(
+  landmarks: Landmark[],
+  orientation: number
+): Landmark[] {
+  if (orientation === 0) {
+    // Portrait - no transformation needed
+    return landmarks;
+  }
+
+  return landmarks.map(landmark => {
+    let transformedX = landmark.x;
+    let transformedY = landmark.y;
+
+    switch (orientation) {
+      case 90: // Landscape Left (device rotated left)
+        // Rotate 90 degrees clockwise: (x, y) -> (1-y, x)
+        transformedX = 1 - landmark.y;
+        transformedY = landmark.x;
+        break;
+      case 180: // Upside Down
+        // Rotate 180 degrees: (x, y) -> (1-x, 1-y)
+        transformedX = 1 - landmark.x;
+        transformedY = 1 - landmark.y;
+        break;
+      case 270: // Landscape Right (device rotated right)
+        // Rotate 90 degrees counter-clockwise: (x, y) -> (y, 1-x)
+        transformedX = landmark.y;
+        transformedY = 1 - landmark.x;
+        break;
+      default:
+        // No transformation
+        transformedX = landmark.x;
+        transformedY = landmark.y;
+    }
+
+    return {
+      ...landmark,
+      x: transformedX,
+      y: transformedY,
+    };
+  });
+}
+
+/**
  * Calculate body orientation (facing camera, sideways, etc.)
  */
 export function getBodyOrientation(landmarks: Landmark[]): 'front' | 'side' | 'back' | 'unknown' {

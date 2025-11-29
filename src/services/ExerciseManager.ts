@@ -3,9 +3,6 @@ import { BaseExerciseDetector, ExerciseDetectionResult } from './exercises/BaseE
 import { createExerciseDetector, getAllExerciseDetectors } from './exercises';
 import { SquatDetector } from './exercises/SquatDetector';
 import { PushUpDetector } from './exercises/PushUpDetector';
-import { PlankDetector } from './exercises/PlankDetector';
-import { LungeDetector } from './exercises/LungeDetector';
-import { JumpingJackDetector } from './exercises/JumpingJackDetector';
 
 /**
  * Exercise manager that orchestrates exercise detection and rep counting
@@ -33,6 +30,7 @@ export class ExerciseManager {
     confidence: number;
     phase: 'up' | 'down' | 'rest' | 'transition';
     repCount: number;
+    metadata?: Record<string, any>;
   } {
     if (!landmarks || landmarks.length === 0) {
       return {
@@ -40,6 +38,7 @@ export class ExerciseManager {
         confidence: 0,
         phase: 'rest',
         repCount: 0,
+        metadata: {},
       };
     }
 
@@ -59,10 +58,11 @@ export class ExerciseManager {
       }
     }
 
-    // If we found a match with high confidence, use it
-    if (bestMatch && bestMatch.result.confidence >= 0.7) {
-      // Switch detector if exercise changed
-      if (this.currentDetector !== bestMatch.detector) {
+    // If we found a match, use it (lower threshold for stance detection)
+    // Stance detection may have lower confidence but still needs to be shown
+    if (bestMatch && (bestMatch.result.confidence >= 0.5 || bestMatch.result.metadata?.stanceStatus)) {
+      // Switch detector if exercise changed or if we don't have a current detector yet
+      if (this.currentDetector !== bestMatch.detector || !this.currentExercise) {
         this.switchExercise(bestMatch.detector.getExercise());
         this.currentDetector = bestMatch.detector;
       }
@@ -73,17 +73,11 @@ export class ExerciseManager {
         this.detectionHistory.shift();
       }
 
-      // Get rep count or time from detector
+      // Get rep count from detector
       let repCount = 0;
       if (bestMatch.detector instanceof SquatDetector || 
-          bestMatch.detector instanceof PushUpDetector ||
-          bestMatch.detector instanceof LungeDetector ||
-          bestMatch.detector instanceof JumpingJackDetector) {
+          bestMatch.detector instanceof PushUpDetector) {
         repCount = (bestMatch.detector as any).getRepCount?.() || 0;
-      } else if (bestMatch.detector instanceof PlankDetector) {
-        // For plank, we return time in seconds as "repCount" for display purposes
-        // The actual time is stored in metadata
-        repCount = (bestMatch.detector as PlankDetector).getTimeSeconds();
       } else if (bestMatch.result.metadata?.repCount !== undefined) {
         repCount = bestMatch.result.metadata.repCount;
       }
@@ -99,6 +93,7 @@ export class ExerciseManager {
         confidence: bestMatch.result.confidence,
         phase: bestMatch.result.phase as 'up' | 'down' | 'rest' | 'transition',
         repCount: repCount,
+        metadata: bestMatch.result.metadata,
       };
     }
 
@@ -114,19 +109,23 @@ export class ExerciseManager {
 
       if (recentConfidence > 0.5) {
         // Still likely doing the exercise, just low confidence this frame
-        // Get rep count or time from current detector if available
+        // Get rep count from current detector if available
         let repCount = 0;
-        if (this.currentDetector instanceof PlankDetector) {
-          repCount = this.currentDetector.getTimeSeconds();
-        } else if (this.currentDetector && (this.currentDetector as any).getRepCount) {
+        if (this.currentDetector && (this.currentDetector as any).getRepCount) {
           repCount = (this.currentDetector as any).getRepCount();
         }
+        
+        // Get metadata from most recent detection
+        const recentMetadata = this.detectionHistory.length > 0 
+          ? this.detectionHistory[this.detectionHistory.length - 1].metadata 
+          : {};
         
         return {
           detectedExercise: this.currentExercise,
           confidence: recentConfidence,
           phase: 'rest',
           repCount: repCount,
+          metadata: recentMetadata,
         };
       }
     }
@@ -139,6 +138,7 @@ export class ExerciseManager {
       confidence: 0,
       phase: 'rest',
       repCount: 0,
+      metadata: {},
     };
   }
 

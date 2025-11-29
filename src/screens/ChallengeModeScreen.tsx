@@ -11,12 +11,17 @@ import {
   TextInput,
   KeyboardAvoidingView,
   Platform,
+  ActivityIndicator,
 } from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import { UI_COLORS } from '../utils/constants';
 import GradientBackground from '../components/GradientBackground';
 import DatePicker from '../components/DatePicker';
+import { socialService } from '../services/SocialService';
+import { supabase } from '../services/supabase';
+import { Alert } from 'react-native';
+import { useAuth } from '../contexts/AuthContext';
 
 type ChallengeMode = 'coop' | 'vs' | null;
 
@@ -108,17 +113,44 @@ const CoopModeScreen: React.FC<CoopModeScreenProps> = ({ onBack }) => {
     setRepTarget(String(newValue));
   };
 
-  const handleCreateChallenge = () => {
+  const handleCreateChallenge = async () => {
     if (!selectedExercise || !repTarget || isNaN(Number(repTarget))) {
+      Alert.alert('Error', 'Please select an exercise and enter a rep target');
       return;
     }
-    // TODO: Implement challenge creation
-    console.log('Creating CO-OP challenge:', {
-      exercise: selectedExercise,
-      repTarget: Number(repTarget),
-      endDate,
-    });
-    onBack();
+
+    try {
+      // Get exercise ID from slug
+      const { data: exercise } = await supabase
+        .from('exercises')
+        .select('id')
+        .eq('slug', selectedExercise)
+        .single();
+
+      if (!exercise) {
+        Alert.alert('Error', 'Exercise not found');
+        return;
+      }
+
+      await socialService.initialize();
+      const result = await socialService.createChallenge(
+        exercise.id,
+        'coop',
+        Number(repTarget),
+        endDate || undefined
+      );
+
+      if (result.success) {
+        Alert.alert('Success', 'Challenge created!', [
+          { text: 'OK', onPress: onBack },
+        ]);
+      } else {
+        Alert.alert('Error', result.error || 'Failed to create challenge');
+      }
+    } catch (error: any) {
+      console.error('[ChallengeModeScreen] Error creating challenge:', error);
+      Alert.alert('Error', error.message || 'Failed to create challenge');
+    }
   };
 
   return (
@@ -256,19 +288,118 @@ interface VsModeScreenProps {
 }
 
 const VsModeScreen: React.FC<VsModeScreenProps> = ({ onBack }) => {
+  const { user } = useAuth();
   const [selectedExercise, setSelectedExercise] = useState<'squat' | 'pushup' | null>(null);
   const [selectedFriend, setSelectedFriend] = useState<string | null>(null);
+  const [friends, setFriends] = useState<Array<{ id: string; name: string; userId: string }>>([]);
+  const [isLoadingFriends, setIsLoadingFriends] = useState(true);
 
-  const handleStartChallenge = () => {
+  React.useEffect(() => {
+    let mounted = true;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+    const loadFriends = async () => {
+      try {
+        setIsLoadingFriends(true);
+        console.log('[VsModeScreen] Starting to load friends...');
+        
+        // Initialize service with timeout protection
+        try {
+          await socialService.initialize();
+          console.log('[VsModeScreen] Service initialized');
+        } catch (initError) {
+          console.error('[VsModeScreen] Error initializing service:', initError);
+          // Continue anyway - might already be initialized
+        }
+        
+        // Load friends with error handling
+        const friendsData = await socialService.getFriends().catch((err) => {
+          console.error('[VsModeScreen] Error getting friends:', err);
+          return [];
+        });
+        
+        console.log('[VsModeScreen] Loaded friends:', friendsData?.length || 0);
+        
+        if (mounted) {
+          setFriends(friendsData || []);
+        }
+      } catch (error) {
+        console.error('[VsModeScreen] Error loading friends:', error);
+        if (mounted) {
+          setFriends([]);
+        }
+      } finally {
+        if (mounted) {
+          setIsLoadingFriends(false);
+        }
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+        }
+      }
+    };
+
+    loadFriends();
+
+    // Fallback timeout to ensure loading is cleared
+    timeoutId = setTimeout(() => {
+      if (mounted) {
+        console.warn('[VsModeScreen] Fallback timeout - clearing loading state after 10 seconds');
+        setIsLoadingFriends(false);
+      }
+    }, 10000);
+
+    return () => {
+      mounted = false;
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+      }
+    };
+  }, []);
+
+  const handleStartChallenge = async () => {
     if (!selectedExercise || !selectedFriend) {
+      Alert.alert('Error', 'Please select an exercise and a friend');
       return;
     }
-    // TODO: Implement VS challenge creation
-    console.log('Starting VS challenge:', {
-      exercise: selectedExercise,
-      friend: selectedFriend,
-    });
-    onBack();
+
+    try {
+      // Get exercise ID from slug
+      const { data: exercise } = await supabase
+        .from('exercises')
+        .select('id')
+        .eq('slug', selectedExercise)
+        .single();
+
+      if (!exercise) {
+        Alert.alert('Error', 'Exercise not found');
+        return;
+      }
+
+      await socialService.initialize();
+      
+      // For VS mode, set deadline to end of today (midnight)
+      const deadline = new Date();
+      deadline.setHours(23, 59, 59, 999);
+      
+      const result = await socialService.createChallenge(
+        exercise.id,
+        'vs',
+        undefined, // No target reps for VS mode
+        deadline, // Deadline is midnight today
+        [selectedFriend]
+      );
+
+      if (result.success) {
+        Alert.alert('Success', 'VS Challenge created!', [
+          { text: 'OK', onPress: onBack },
+        ]);
+      } else {
+        Alert.alert('Error', result.error || 'Failed to create challenge');
+      }
+    } catch (error: any) {
+      console.error('[ChallengeModeScreen] Error creating VS challenge:', error);
+      Alert.alert('Error', error.message || 'Failed to create challenge');
+    }
   };
 
   return (
@@ -322,35 +453,43 @@ const VsModeScreen: React.FC<VsModeScreenProps> = ({ onBack }) => {
       {/* Friend Selection */}
       <View style={styles.section}>
         <Text style={styles.label}>Select Friend</Text>
-        <View style={styles.friendList}>
-          {/* Sample friends - in real app, this would come from FriendsScreen data */}
-          {['Alex Johnson', 'Sarah Chen', 'Mike Rodriguez'].map((friend) => (
-            <TouchableOpacity
-              key={friend}
-              style={[
-                styles.friendOption,
-                selectedFriend === friend && styles.friendOptionSelected,
-              ]}
-              onPress={() => setSelectedFriend(friend)}
-              activeOpacity={0.8}
-            >
-              <View style={styles.friendAvatar}>
-                <Ionicons name="person" size={20} color={UI_COLORS.PRIMARY} />
-              </View>
-              <Text
+        {isLoadingFriends ? (
+          <View style={styles.loadingContainer}>
+            <ActivityIndicator size="large" color={UI_COLORS.PRIMARY} />
+            <Text style={styles.loadingText}>Loading friends...</Text>
+          </View>
+        ) : friends.length === 0 ? (
+          <Text style={styles.emptyText}>No friends available. Add friends to start a challenge!</Text>
+        ) : (
+          <View style={styles.friendList}>
+            {friends.map((friend) => (
+              <TouchableOpacity
+                key={friend.id}
                 style={[
-                  styles.friendName,
-                  selectedFriend === friend && styles.friendNameSelected,
+                  styles.friendOption,
+                  selectedFriend === friend.userId && styles.friendOptionSelected,
                 ]}
+                onPress={() => setSelectedFriend(friend.userId)}
+                activeOpacity={0.8}
               >
-                {friend}
-              </Text>
-              {selectedFriend === friend && (
-                <Ionicons name="checkmark-circle" size={24} color={UI_COLORS.SUCCESS} />
-              )}
-            </TouchableOpacity>
-          ))}
-        </View>
+                <View style={styles.friendAvatar}>
+                  <Ionicons name="person" size={20} color={UI_COLORS.PRIMARY} />
+                </View>
+                <Text
+                  style={[
+                    styles.friendName,
+                    selectedFriend === friend.userId && styles.friendNameSelected,
+                  ]}
+                >
+                  {friend.name}
+                </Text>
+                {selectedFriend === friend.userId && (
+                  <Ionicons name="checkmark-circle" size={24} color={UI_COLORS.SUCCESS} />
+                )}
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
       </View>
 
       {/* Start Button */}
@@ -596,6 +735,26 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: 'bold',
     color: 'white',
+  },
+  loadingContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 40,
+    gap: 12,
+  },
+  loadingText: {
+    fontSize: 14,
+    color: UI_COLORS.DARK,
+    opacity: 0.6,
+    textAlign: 'center',
+  },
+  emptyText: {
+    fontSize: 14,
+    color: UI_COLORS.DARK,
+    opacity: 0.6,
+    textAlign: 'center',
+    padding: 20,
+    fontStyle: 'italic',
   },
 });
 

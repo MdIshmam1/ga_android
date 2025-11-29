@@ -8,32 +8,67 @@ import {
   TouchableOpacity,
   Dimensions,
   ScrollView,
+  Image,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { RootStackParamList } from '../../App';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { UI_COLORS, EXERCISES } from '../utils/constants';
-import { workoutTrackingService } from '../services/WorkoutTrackingService';
+import { supabaseWorkoutService } from '../services/SupabaseWorkoutService';
 import GradientBackground from '../components/GradientBackground';
 import SwipeableScreen from '../components/SwipeableScreen';
+import { useAuth } from '../contexts/AuthContext';
+
+type HomeScreenNavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
 const { width: screenWidth } = Dimensions.get('window');
 // Calculate width: screen width - (left padding 20 + right padding 20 + gaps between 5 cards: 4 gaps * 12)
 const EXERCISE_CARD_WIDTH = (screenWidth - 20 - 20 - (4 * 12)) / 5;
 
 const HomeScreen: React.FC = () => {
-  const navigation = useNavigation();
-  const [username, setUsername] = useState<string>('User'); // TODO: Load from user settings
+  const navigation = useNavigation<HomeScreenNavigationProp>();
+  const { user } = useAuth();
   const [dailyStreak, setDailyStreak] = useState<number>(0);
+  const [profileImageUri, setProfileImageUri] = useState<string | null>(null);
+
+  const username = user?.username || user?.email?.split('@')[0] || 'User';
+  
+  // Remove verbose debug logging - user state is already logged in AuthProvider if needed
 
   useEffect(() => {
     loadProfileData();
-  }, []);
+  }, [user, user?.avatarUrl]);
 
   const loadProfileData = async () => {
     try {
-      const streak = await workoutTrackingService.getDailyStreak();
+      await supabaseWorkoutService.initialize();
+      const streak = await supabaseWorkoutService.getDailyStreak();
       setDailyStreak(streak);
-      // TODO: Load username from user settings
+      
+      // Use avatarUrl from user context (already loaded by AuthProvider)
+      // Also check if user context updates
+      if (user?.avatarUrl) {
+        setProfileImageUri(user.avatarUrl);
+      } else {
+        // If not in context, try to load directly
+        if (user?.id) {
+          const { supabase } = await import('../services/supabase');
+          const { data } = await supabase
+            .from('users')
+            .select('avatar_url')
+            .eq('id', user.id)
+            .single();
+          
+          if (data?.avatar_url) {
+            setProfileImageUri(data.avatar_url);
+          } else {
+            setProfileImageUri(null);
+          }
+        } else {
+          setProfileImageUri(null);
+        }
+      }
     } catch (error) {
       console.error('[HomeScreen] Error loading profile data:', error);
     }
@@ -41,7 +76,7 @@ const HomeScreen: React.FC = () => {
 
   const handleExercisePress = (exerciseId: string) => {
     // Navigate to camera screen
-    navigation.navigate('Camera' as never);
+    navigation.navigate('Camera');
   };
 
   const getExerciseIcon = (exerciseId: string) => {
@@ -51,12 +86,6 @@ const HomeScreen: React.FC = () => {
         return 'body-outline'; // Body/person icon for squats
       case 'pushup':
         return 'fitness-outline'; // Fitness icon for push-ups
-      case 'lunge':
-        return 'walk-outline'; // Walk icon for lunges
-      case 'jumping_jack':
-        return 'flash-outline'; // Flash/energy for jumping jacks
-      case 'plank':
-        return 'remove-outline'; // Horizontal line for plank
       default:
         return 'ellipse-outline';
     }
@@ -65,9 +94,9 @@ const HomeScreen: React.FC = () => {
   return (
     <GradientBackground>
       <SwipeableScreen currentTab="Home">
-        <SafeAreaView style={styles.container}>
-        <StatusBar barStyle="light-content" backgroundColor={UI_COLORS.PRIMARY} />
-        
+    <SafeAreaView style={styles.container}>
+      <StatusBar barStyle="light-content" backgroundColor={UI_COLORS.PRIMARY} />
+
         <View style={styles.content}>
         {/* Welcome Message */}
         <View style={styles.welcomeSection}>
@@ -79,7 +108,11 @@ const HomeScreen: React.FC = () => {
           <View style={styles.profileContainer}>
             {/* Profile Picture */}
             <View style={styles.profilePicture}>
-              <Ionicons name="person" size={70} color={UI_COLORS.PRIMARY} />
+              {profileImageUri ? (
+                <Image source={{ uri: profileImageUri }} style={styles.profilePictureImage} />
+              ) : (
+                <Ionicons name="person" size={70} color={UI_COLORS.PRIMARY} />
+              )}
             </View>
 
             {/* Streak Counter */}
@@ -109,7 +142,7 @@ const HomeScreen: React.FC = () => {
             <TouchableOpacity
               style={styles.secondaryButton}
               onPress={() => {
-                navigation.navigate('DailyChallenge' as never);
+                navigation.navigate('DailyChallenge');
               }}
               activeOpacity={0.8}
             >
@@ -123,7 +156,7 @@ const HomeScreen: React.FC = () => {
             <TouchableOpacity
               style={styles.secondaryButton}
               onPress={() => {
-                navigation.navigate('ChallengeMode' as never);
+                navigation.navigate('ChallengeMode');
               }}
               activeOpacity={0.8}
             >
@@ -164,7 +197,7 @@ const HomeScreen: React.FC = () => {
           <Text style={styles.moreExercisesNote}>More exercises coming soon</Text>
         </View>
       </View>
-        </SafeAreaView>
+    </SafeAreaView>
       </SwipeableScreen>
     </GradientBackground>
   );
@@ -214,6 +247,11 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 8,
     elevation: 6,
+    overflow: 'hidden',
+  },
+  profilePictureImage: {
+    width: '100%',
+    height: '100%',
   },
   streakContainer: {
     flexDirection: 'row',

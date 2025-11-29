@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -8,18 +8,31 @@ import {
   ScrollView,
   TextInput,
   TouchableOpacity,
+  ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { RootStackParamList } from '../../App';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { UI_COLORS } from '../utils/constants';
 import GradientBackground from '../components/GradientBackground';
 import SwipeableScreen from '../components/SwipeableScreen';
+import { socialService } from '../services/SocialService';
+import { useAuth } from '../contexts/AuthContext';
+import AddFriendModal from '../components/AddFriendModal';
+import CreateGroupModal from '../components/CreateGroupModal';
+import ChallengeDetailModal from '../components/ChallengeDetailModal';
+import { supabase } from '../services/supabase';
+
+// Debug queries removed - no longer needed
 
 interface Friend {
   id: string;
   name: string;
   isOnline: boolean;
   streak: number;
+  userId: string;
 }
 
 interface Group {
@@ -28,25 +41,197 @@ interface Group {
   memberCount: number;
 }
 
+type FriendsScreenNavigationProp = NativeStackNavigationProp<RootStackParamList>;
+
 const FriendsScreen: React.FC = () => {
-  const navigation = useNavigation();
+  const navigation = useNavigation<FriendsScreenNavigationProp>();
+  const { user } = useAuth();
   const [searchQuery, setSearchQuery] = useState('');
+  const [friends, setFriends] = useState<Friend[]>([]);
+  const [groups, setGroups] = useState<Group[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [showAddFriendModal, setShowAddFriendModal] = useState(false);
+  const [showCreateGroupModal, setShowCreateGroupModal] = useState(false);
+  const [pendingRequests, setPendingRequests] = useState<Array<{
+    id: string;
+    requester: { id: string; username: string | null; email: string | null };
+  }>>([]);
+  const [activeChallenges, setActiveChallenges] = useState<Map<string, {
+    id: string;
+    mode: 'coop' | 'vs';
+    exerciseName: string;
+    status?: string;
+  }>>(new Map());
+  const [showChallengeDetailModal, setShowChallengeDetailModal] = useState(false);
+  const [selectedChallengeId, setSelectedChallengeId] = useState<string | null>(null);
+  const [selectedFriendId, setSelectedFriendId] = useState<string | undefined>(undefined);
+  const [selectedFriendName, setSelectedFriendName] = useState<string | undefined>(undefined);
 
-  // Sample friends
-  const [friends] = useState<Friend[]>([
-    { id: '1', name: 'Alex Johnson', isOnline: true, streak: 7 },
-    { id: '2', name: 'Sarah Chen', isOnline: true, streak: 12 },
-    { id: '3', name: 'Mike Rodriguez', isOnline: false, streak: 5 },
-  ]);
+  useEffect(() => {
+    let mounted = true;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    
+    const loadData = async () => {
+      if (user) {
+        await loadFriendsAndGroups();
+      } else {
+        // If no user, still clear loading state
+        if (mounted) {
+          setIsLoading(false);
+          setFriends([]);
+          setGroups([]);
+          setPendingRequests([]);
+        }
+      }
+      
+      // Clear timeout if data loaded successfully
+      if (mounted && timeoutId) {
+        clearTimeout(timeoutId);
+        timeoutId = null;
+      }
+    };
+    
+    loadData();
+    
+    // Fallback timeout to ensure loading is cleared (in case of hanging requests)
+    timeoutId = setTimeout(() => {
+      if (mounted) {
+        setIsLoading(false);
+      }
+    }, 10000); // 10 second fallback
+    
+    return () => {
+      mounted = false;
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+      }
+    };
+  }, [user?.id]); // Only re-run if user ID changes, not on every user object change
 
-  // Sample groups
-  const [groups] = useState<Group[]>([
-    { id: '1', name: 'Fitness Squad', memberCount: 8 },
-  ]);
+  const loadFriendsAndGroups = async () => {
+    setIsLoading(true);
+    try {
+      // Initialize service first - pass user ID directly to avoid getUser() timeout
+      if (user?.id) {
+        try {
+          await socialService.initialize(user.id);
+        } catch (initError) {
+          // Continue anyway - might still work if already initialized
+          if (__DEV__) {
+            console.error('[FriendsScreen] Error initializing service:', initError);
+          }
+        }
+      }
+      
+      // Load data with individual error handling
+      const friendsPromise = socialService.getFriends()
+        .catch((err) => {
+          console.error('[FriendsScreen] Error getting friends:', err);
+          return [];
+        });
+      
+      const groupsPromise = socialService.getMyGroups()
+        .catch((err) => {
+          console.error('[FriendsScreen] Error getting groups:', err);
+          return [];
+        });
+      
+      const pendingPromise = socialService.getPendingFriendRequests()
+        .catch((err) => {
+          console.error('[FriendsScreen] Error getting pending requests:', err);
+          return [];
+        });
+      
+      // Use Promise.allSettled to ensure all queries complete (even if one fails)
+      const results = await Promise.allSettled([
+        friendsPromise,
+        groupsPromise,
+        pendingPromise,
+      ]);
+      
+      // Extract data from results
+      const friendsData = results[0].status === 'fulfilled' ? results[0].value : [];
+      const groupsData = results[1].status === 'fulfilled' ? results[1].value : [];
+      const pendingData = results[2].status === 'fulfilled' ? results[2].value : [];
+      
+      setFriends((friendsData as any) || []);
+      setGroups((groupsData as any) || []);
+      setPendingRequests((pendingData as any) || []);
+
+      // Load active challenges for friends and groups
+      await loadActiveChallenges((friendsData as any) || [], (groupsData as any) || []);
+    } catch (error) {
+      console.error('[FriendsScreen] Error loading friends and groups:', error);
+      setFriends([]);
+      setGroups([]);
+      setPendingRequests([]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   const filteredFriends = friends.filter(friend =>
     friend.name.toLowerCase().includes(searchQuery.toLowerCase())
   );
+
+  const handleGroupCreated = (groupName: string, selectedFriendIds: string[]) => {
+    // Add group to local state (frontend only for now)
+    const newGroup: Group = {
+      id: `temp-${Date.now()}`, // Temporary ID until backend integration
+      name: groupName,
+      memberCount: selectedFriendIds.length + 1, // +1 for creator
+    };
+    
+    setGroups(prevGroups => [...prevGroups, newGroup]);
+    // Group created (frontend only - logging removed)
+  };
+
+  const loadActiveChallenges = async (friendsList: Friend[], groupsList: Group[]) => {
+    try {
+      const activeChallengesMap = new Map();
+      
+      // Get all active challenges for current user
+      const allChallenges = await socialService.getActiveChallenges();
+      
+      // Get pending challenges too
+      const pendingChallenges = await socialService.getPendingChallenges();
+      const allChallengesIncludingPending = [...allChallenges, ...pendingChallenges];
+      
+      // For each challenge, check if it involves any of our friends or groups
+      for (const challenge of allChallengesIncludingPending) {
+        // Get participants for this challenge
+        const progressData = await socialService.getChallengeProgress(challenge.id);
+        
+        // Check if any friend is a participant
+        for (const friend of friendsList) {
+          const isParticipant = progressData.progress.some(p => p.user_id === friend.userId);
+          // Also check if friend is the creator (for challenges we created)
+          const isCreator = challenge.created_by === friend.userId;
+          
+          if (isParticipant || isCreator) {
+            // Handle both 'exercise' (singular) and 'exercises' (plural) from Supabase
+            const exercise = (challenge as any).exercise || ((challenge as any).exercises && (challenge as any).exercises[0]) || null;
+            const exerciseName = exercise?.name || 'Unknown';
+            
+            activeChallengesMap.set(friend.userId, {
+              id: challenge.id,
+              mode: challenge.mode,
+              exerciseName: exerciseName,
+              status: challenge.status,
+            });
+          }
+        }
+        
+        // TODO: Check groups (would need to get group members and check if any are participants)
+      }
+      
+      setActiveChallenges(activeChallengesMap);
+    } catch (error) {
+      console.error('[FriendsScreen] Error loading active challenges:', error);
+    }
+  };
+
+  // Render UI (logging removed for cleaner console)
 
   return (
     <GradientBackground>
@@ -71,10 +256,7 @@ const FriendsScreen: React.FC = () => {
           <View style={styles.actionButtons}>
             <TouchableOpacity
               style={styles.actionButton}
-              onPress={() => {
-                // TODO: Implement Add Friend
-                console.log('Add Friend - to be implemented');
-              }}
+              onPress={() => setShowAddFriendModal(true)}
               activeOpacity={0.8}
             >
               <Ionicons name="person-add-outline" size={20} color={UI_COLORS.PRIMARY} />
@@ -83,10 +265,7 @@ const FriendsScreen: React.FC = () => {
 
             <TouchableOpacity
               style={styles.actionButton}
-              onPress={() => {
-                // TODO: Implement Create Group
-                console.log('Create Group - to be implemented');
-              }}
+              onPress={() => setShowCreateGroupModal(true)}
               activeOpacity={0.8}
             >
               <Ionicons name="people-outline" size={20} color={UI_COLORS.SECONDARY} />
@@ -96,66 +275,218 @@ const FriendsScreen: React.FC = () => {
             </TouchableOpacity>
           </View>
 
-          {/* Friends List */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Friends ({filteredFriends.length})</Text>
-            {filteredFriends.map((friend) => (
-              <View key={friend.id} style={styles.friendCard}>
-                <View style={styles.friendInfo}>
-                  <View style={styles.avatarContainer}>
-                    <View style={[styles.avatar, friend.isOnline && styles.avatarOnline]}>
-                      <Ionicons name="person" size={24} color={UI_COLORS.PRIMARY} />
+          {isLoading ? (
+            <View style={styles.loadingContainer}>
+              <ActivityIndicator size="large" color={UI_COLORS.PRIMARY} />
+            </View>
+          ) : (
+            <>
+              {/* Pending Friend Requests */}
+              {pendingRequests.length > 0 && (
+                <View style={styles.section}>
+                  <Text style={styles.sectionTitle}>
+                    Pending Requests ({pendingRequests.length})
+                  </Text>
+                  {pendingRequests.map((request) => (
+                    <View key={request.id} style={styles.friendCard}>
+                      <View style={styles.friendInfo}>
+                        <View style={styles.avatarContainer}>
+                          <View style={styles.avatar}>
+                            <Ionicons name="person" size={24} color={UI_COLORS.PRIMARY} />
+                          </View>
+                        </View>
+                        <View style={styles.friendDetails}>
+                          <Text style={styles.friendName}>
+                            {request.requester?.username || request.requester?.email?.split('@')[0] || 'Unknown'}
+                          </Text>
+                          <Text style={styles.pendingText}>Wants to be your friend</Text>
+                        </View>
+                        <View style={styles.requestActions}>
+                          <TouchableOpacity
+                            style={[styles.requestButton, styles.acceptButton]}
+                            onPress={async () => {
+                              const result = await socialService.acceptFriendRequest(request.id);
+                              if (result.success) {
+                                loadFriendsAndGroups();
+                              } else {
+                                Alert.alert('Error', result.error || 'Failed to accept request');
+                              }
+                            }}
+                          >
+                            <Ionicons name="checkmark" size={18} color="white" />
+                          </TouchableOpacity>
+                          <TouchableOpacity
+                            style={[styles.requestButton, styles.declineButton]}
+                            onPress={async () => {
+                              const result = await socialService.declineFriendRequest(request.id);
+                              if (result.success) {
+                                loadFriendsAndGroups();
+                              } else {
+                                Alert.alert('Error', result.error || 'Failed to decline request');
+                              }
+                            }}
+                          >
+                            <Ionicons name="close" size={18} color="white" />
+                          </TouchableOpacity>
+                        </View>
+                      </View>
                     </View>
-                    {friend.isOnline && <View style={styles.onlineIndicator} />}
-                  </View>
-                  <View style={styles.friendDetails}>
-                    <Text style={styles.friendName}>{friend.name}</Text>
-                    <View style={styles.streakContainer}>
-                      <Ionicons name="flame" size={14} color={UI_COLORS.WARNING} />
-                      <Text style={styles.streakText}>{friend.streak} day streak</Text>
-                    </View>
-                  </View>
-                  <TouchableOpacity
-                    style={styles.challengeButton}
-                    onPress={() => navigation.navigate('ChallengeMode' as never)}
-                    activeOpacity={0.8}
-                  >
-                    <Ionicons name="trophy-outline" size={18} color={UI_COLORS.PRIMARY} />
-                    <Text style={styles.challengeButtonText}>Challenge</Text>
-                  </TouchableOpacity>
+                  ))}
                 </View>
-              </View>
-            ))}
-          </View>
+              )}
 
-          {/* Groups List */}
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Groups ({groups.length})</Text>
-            {groups.map((group) => (
-              <View key={group.id} style={styles.groupCard}>
-                <View style={styles.groupInfo}>
-                  <View style={styles.groupAvatar}>
-                    <Ionicons name="people" size={24} color={UI_COLORS.SECONDARY} />
+              {/* Groups List - Shown at the top */}
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>Groups ({groups.length})</Text>
+                {groups.length === 0 ? (
+                  <View style={styles.emptyStateContainer}>
+                    <Ionicons name="people-outline" size={48} color={UI_COLORS.DARK} style={styles.emptyIcon} />
+                    <Text style={styles.emptyStateText}>No groups yet</Text>
+                    <Text style={styles.emptyStateSubtext}>Create a group to challenge friends together</Text>
                   </View>
-                  <View style={styles.groupDetails}>
-                    <Text style={styles.groupName}>{group.name}</Text>
-                    <Text style={styles.groupMembers}>{group.memberCount} members</Text>
-                  </View>
-                  <TouchableOpacity
-                    style={styles.challengeButton}
-                    onPress={() => navigation.navigate('ChallengeMode' as never)}
-                    activeOpacity={0.8}
-                  >
-                    <Ionicons name="trophy-outline" size={18} color={UI_COLORS.PRIMARY} />
-                    <Text style={styles.challengeButtonText}>Challenge</Text>
-                  </TouchableOpacity>
-                </View>
+                ) : (
+                  groups.map((group) => (
+                    <View key={group.id} style={styles.groupCard}>
+                      <View style={styles.groupInfo}>
+                        <View style={styles.groupAvatar}>
+                          <Ionicons name="people" size={24} color={UI_COLORS.SECONDARY} />
+                        </View>
+                        <View style={styles.groupDetails}>
+                          <Text style={styles.groupName}>{group.name}</Text>
+                          <Text style={styles.groupMembers}>{group.memberCount} members</Text>
+                        </View>
+                        <TouchableOpacity
+                          style={styles.challengeButton}
+                          onPress={() => navigation.navigate('ChallengeMode' as never)}
+                          activeOpacity={0.8}
+                        >
+                          <Ionicons name="trophy-outline" size={18} color={UI_COLORS.PRIMARY} />
+                          <Text style={styles.challengeButtonText}>Challenge</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ))
+                )}
               </View>
-            ))}
-          </View>
+
+              {/* Friends List */}
+              <View style={styles.section}>
+                <Text style={styles.sectionTitle}>Friends ({filteredFriends.length})</Text>
+                {filteredFriends.length === 0 ? (
+                  <View style={styles.emptyStateContainer}>
+                    <Ionicons name="person-outline" size={48} color={UI_COLORS.DARK} style={styles.emptyIcon} />
+                    <Text style={styles.emptyStateText}>No friends yet</Text>
+                    <Text style={styles.emptyStateSubtext}>Add friends to start challenging each other</Text>
+                  </View>
+                ) : (
+                  filteredFriends.map((friend) => (
+                    <View key={friend.id} style={styles.friendCard}>
+                      <View style={styles.friendInfo}>
+                        <View style={styles.avatarContainer}>
+                          <View style={[styles.avatar, friend.isOnline && styles.avatarOnline]}>
+                            <Ionicons name="person" size={24} color={UI_COLORS.PRIMARY} />
+                          </View>
+                          {friend.isOnline && <View style={styles.onlineIndicator} />}
+                        </View>
+                        <View style={styles.friendDetails}>
+                          <Text style={styles.friendName}>{friend.name}</Text>
+                          <View style={styles.streakContainer}>
+                            <Ionicons name="flame" size={14} color={UI_COLORS.WARNING} />
+                            <Text style={styles.streakText}>{friend.streak} day streak</Text>
+                          </View>
+                        </View>
+                        {(() => {
+                          const challenge = activeChallenges.get(friend.userId);
+                          const isPending = challenge?.status === 'pending';
+                          const isActive = challenge && challenge.status === 'active';
+                          
+                          return (
+                            <TouchableOpacity
+                              style={[
+                                styles.challengeButton, 
+                                isActive && styles.challengeButtonActive,
+                                isPending && styles.challengeButtonPending
+                              ]}
+                              onPress={() => {
+                                console.log('[FriendsScreen] Challenge button pressed', { isActive, isPending, challenge });
+                                if ((isActive || isPending) && challenge) {
+                                  // Show challenge detail modal
+                                  console.log('[FriendsScreen] Opening challenge detail modal', challenge.id);
+                                  setSelectedChallengeId(challenge.id);
+                                  setSelectedFriendId(friend.userId);
+                                  setSelectedFriendName(friend.name);
+                                  setShowChallengeDetailModal(true);
+                                } else {
+                                  // No active challenge - navigate to create challenge screen
+                                  navigation.navigate('ChallengeMode');
+                                }
+                              }}
+                              activeOpacity={0.8}
+                            >
+                              <Ionicons 
+                                name={
+                                  isPending ? "mail-outline" : 
+                                  isActive ? "eye-outline" : 
+                                  "trophy-outline"
+                                } 
+                                size={18} 
+                                color={
+                                  isPending ? UI_COLORS.WARNING :
+                                  isActive ? UI_COLORS.SUCCESS : 
+                                  UI_COLORS.PRIMARY
+                                } 
+                              />
+                              <Text style={[
+                                styles.challengeButtonText, 
+                                isActive && styles.challengeButtonTextActive,
+                                isPending && styles.challengeButtonTextPending
+                              ]}>
+                                {isPending ? 'Pending' : isActive ? 'View Challenge' : 'Challenge'}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })()}
+                      </View>
+                    </View>
+                  ))
+                )}
+              </View>
+            </>
+          )}
         </ScrollView>
         </SafeAreaView>
       </SwipeableScreen>
+
+      {/* Add Friend Modal */}
+      <AddFriendModal
+        visible={showAddFriendModal}
+        onClose={() => setShowAddFriendModal(false)}
+        onFriendRequestSent={() => {
+          loadFriendsAndGroups();
+        }}
+      />
+
+      {/* Create Group Modal */}
+      <CreateGroupModal
+        visible={showCreateGroupModal}
+        onClose={() => setShowCreateGroupModal(false)}
+        onGroupCreated={handleGroupCreated}
+        friends={friends}
+      />
+
+      {/* Challenge Detail Modal */}
+      <ChallengeDetailModal
+        visible={showChallengeDetailModal}
+        onClose={() => {
+          setShowChallengeDetailModal(false);
+          setSelectedChallengeId(null);
+          setSelectedFriendId(undefined);
+          setSelectedFriendName(undefined);
+        }}
+        challengeId={selectedChallengeId}
+        friendId={selectedFriendId}
+        friendName={selectedFriendName}
+      />
     </GradientBackground>
   );
 };
@@ -346,6 +677,77 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     color: UI_COLORS.PRIMARY,
+  },
+  challengeButtonActive: {
+    backgroundColor: UI_COLORS.SUCCESS + '15',
+    borderColor: UI_COLORS.SUCCESS + '30',
+  },
+  challengeButtonTextActive: {
+    color: UI_COLORS.SUCCESS,
+  },
+  challengeButtonPending: {
+    backgroundColor: UI_COLORS.WARNING + '15',
+    borderColor: UI_COLORS.WARNING + '30',
+  },
+  challengeButtonTextPending: {
+    color: UI_COLORS.WARNING,
+  },
+  loadingContainer: {
+    padding: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyStateContainer: {
+    backgroundColor: 'white',
+    borderRadius: 12,
+    padding: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  emptyIcon: {
+    opacity: 0.3,
+    marginBottom: 16,
+  },
+  emptyStateText: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: UI_COLORS.DARK,
+    marginBottom: 8,
+  },
+  emptyStateSubtext: {
+    fontSize: 14,
+    color: UI_COLORS.DARK,
+    opacity: 0.6,
+    textAlign: 'center',
+  },
+  pendingText: {
+    fontSize: 12,
+    color: UI_COLORS.DARK,
+    opacity: 0.6,
+    fontStyle: 'italic',
+  },
+  requestActions: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  requestButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  acceptButton: {
+    backgroundColor: UI_COLORS.SUCCESS,
+  },
+  declineButton: {
+    backgroundColor: UI_COLORS.DANGER,
   },
 });
 
