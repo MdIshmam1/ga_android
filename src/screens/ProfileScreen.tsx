@@ -245,9 +245,39 @@ const ProfileScreen: React.FC = () => {
         index === self.findIndex(c => c.id === challenge.id)
       );
       
+      // Filter out challenges where user has declined (check participation status from challenge_participants)
+      const challengesWithoutDeclined = await Promise.all(
+        uniqueChallenges.map(async (challenge) => {
+          // For non-daily challenges, check if user has declined
+          if (!challenge.id?.startsWith('daily_') && user?.id) {
+            try {
+              const { supabase } = await import('../services/supabase');
+              const { data: participation } = await supabase
+                .from('challenge_participants')
+                .select('status')
+                .eq('challenge_id', challenge.id)
+                .eq('user_id', user.id)
+                .maybeSingle();
+              
+              // If user has declined, exclude this challenge
+              if (participation?.status === 'declined') {
+                return null;
+              }
+            } catch (error) {
+              // If error checking, include the challenge (better to show than hide)
+              console.error('[ProfileScreen] Error checking participation status:', error);
+            }
+          }
+          return challenge;
+        })
+      );
+      
+      // Filter out null values (declined challenges)
+      const filteredChallenges = challengesWithoutDeclined.filter(c => c !== null) as typeof uniqueChallenges;
+      
       // Process challenges to get progress
       const challengesWithProgress = await Promise.all(
-        uniqueChallenges.map(async (challenge) => {
+        filteredChallenges.map(async (challenge) => {
           const isDaily = challenge.id?.startsWith('daily_') || false;
           const isPending = challenge.status === 'pending';
           let progress = 0;
@@ -961,8 +991,11 @@ const ProfileScreen: React.FC = () => {
                             await socialService.initialize();
                             const result = await socialService.declineChallenge(challenge.id);
                             if (result.success) {
+                              // Immediately remove the declined challenge from the UI
+                              setActiveChallenges(prev => prev.filter(c => c.id !== challenge.id));
                               Alert.alert('Success', 'Challenge declined');
-                              await loadProfileData(); // Reload to refresh challenges
+                              // Reload to ensure everything is in sync
+                              await loadProfileData();
                             } else {
                               Alert.alert('Error', result.error || 'Failed to decline challenge');
                             }
