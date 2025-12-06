@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { Linking, Platform, Alert } from 'react-native';
 import { NavigationContainer, useNavigation } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -18,17 +19,25 @@ import DailyChallengeScreen from './src/screens/DailyChallengeScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import SignUpScreen from './src/screens/SignUpScreen';
 import ForgotPasswordScreen from './src/screens/ForgotPasswordScreen';
+import ResetPasswordScreen from './src/screens/ResetPasswordScreen';
+import EnterCodeScreen from './src/screens/EnterCodeScreen';
+import SetNewPasswordScreen from './src/screens/SetNewPasswordScreen';
 import ProfileInformationScreen from './src/screens/ProfileInformationScreen';
 import ChangePasswordScreen from './src/screens/ChangePasswordScreen';
 import NotificationsScreen from './src/screens/NotificationsScreen';
+import OnboardingScreen, { isOnboardingComplete } from './src/screens/OnboardingScreen';
 import { UI_COLORS } from './src/utils/constants';
 import { AuthProvider, useAuth } from './src/contexts/AuthContext';
 
 // Types
 export type RootStackParamList = {
+  Onboarding: undefined;
   Login: undefined;
   SignUp: undefined;
   ForgotPassword: undefined;
+  ResetPassword: { token?: string; tokenType?: 'access_token' | 'hash' };
+  EnterCode: { email: string; type: 'password_reset' | 'email_verification'; password?: string };
+  SetNewPassword: { email: string; code: string };
   MainTabs: undefined;
   Camera: undefined;
   WorkoutHistory: undefined;
@@ -112,39 +121,425 @@ function MainTabs() {
 function AppNavigator() {
   const { isAuthenticated, loading } = useAuth();
   const navigationRef = React.useRef<any>(null);
+  const [isNavigationReady, setIsNavigationReady] = React.useState(false);
+  const [hasCheckedOnboarding, setHasCheckedOnboarding] = React.useState(false);
+  const [showOnboarding, setShowOnboarding] = React.useState(false);
+  const pendingDeepLinkRef = React.useRef<string | null>(null);
+  const isProcessingDeepLinkRef = React.useRef<boolean>(false);
+  
+  // ========== FIX: Add state for pending password reset ==========
+  const [pendingPasswordReset, setPendingPasswordReset] = React.useState<{
+    token: string;
+    tokenType: 'access_token' | 'hash';
+  } | null>(null);
+  const deepLinkProcessedTimeRef = React.useRef<number>(0);
 
-  // Navigate based on authentication state
+  // Check onboarding status on mount
   useEffect(() => {
-    if (!loading && navigationRef.current) {
-      if (isAuthenticated) {
-        // User is authenticated - navigate to MainTabs if not already there
-        const currentRoute = navigationRef.current.getCurrentRoute();
-        if (currentRoute?.name !== 'MainTabs') {
-          navigationRef.current.navigate('MainTabs');
-        }
+    const checkOnboarding = () => {
+      const onboardingComplete = isOnboardingComplete();
+      setShowOnboarding(!onboardingComplete);
+      setHasCheckedOnboarding(true);
+    };
+    checkOnboarding();
+  }, []);
+
+  // Handle deep links - MANUAL HANDLING ONLY (React Navigation linking disabled)
+  useEffect(() => {
+    const handleURL = (url: string | null) => {
+      if (!url) {
+        console.log('[App] No URL to process');
+        return;
+      }
+
+      console.log('[App] 🔗 Deep link received:', url);
+      
+      // Set processing flag immediately to block auth navigation
+      isProcessingDeepLinkRef.current = true;
+      
+      // Always try to process, even if navigation isn't ready (will retry)
+      if (isNavigationReady) {
+        handleDeepLink(url);
       } else {
-        // User is not authenticated - navigate to Login if not already there
-        const currentRoute = navigationRef.current.getCurrentRoute();
-        if (currentRoute?.name !== 'Login' && currentRoute?.name !== 'SignUp' && currentRoute?.name !== 'ForgotPassword') {
-          navigationRef.current.reset({
-            index: 0,
-            routes: [{ name: 'Login' }],
-          });
+        console.log('[App] Storing pending deep link');
+        pendingDeepLinkRef.current = url;
+      }
+    };
+
+    // Handle initial URL (when app is opened from a link)
+    // Process this IMMEDIATELY to set flags before auth navigation runs
+    Linking.getInitialURL()
+      .then((url) => {
+        console.log('[App] getInitialURL() result:', url);
+        if (url) {
+          // Set processing flag immediately
+          isProcessingDeepLinkRef.current = true;
+          handleURL(url);
+        }
+      })
+      .catch((error) => {
+        console.error('[App] Error getting initial URL:', error);
+      });
+
+    // Handle URLs when app is already running
+    const subscription = Linking.addEventListener('url', (event) => {
+      console.log('[App] 🔗 Deep link event received:', event.url);
+      handleURL(event.url);
+    });
+
+    return () => {
+      subscription.remove();
+    };
+  }, [isNavigationReady]);
+
+  // Process pending deep link when navigation becomes ready
+  useEffect(() => {
+    if (isNavigationReady && pendingDeepLinkRef.current) {
+      const pendingUrl = pendingDeepLinkRef.current;
+      pendingDeepLinkRef.current = null;
+      handleDeepLink(pendingUrl);
+    }
+  }, [isNavigationReady]);
+
+  const handleDeepLink = (url: string, retryCount = 0) => {
+    console.log('[App] Processing deep link:', url);
+    
+    // Check if navigation is ready
+    if (!navigationRef.current) {
+      console.warn('[App] Navigation ref not ready, retrying...');
+      if (retryCount < 10) {
+        setTimeout(() => handleDeepLink(url, retryCount + 1), 300);
+      } else {
+        console.error('[App] Navigation ref not ready after 10 retries');
+        Alert.alert('Error', 'App is still loading. Please try again.');
+      }
+      return;
+    }
+    
+    // Set flag to prevent auth state navigation from overriding
+    isProcessingDeepLinkRef.current = true;
+    
+    try {
+      // Handle custom scheme URLs (workouttracker://...)
+      if (url.startsWith('workouttracker://')) {
+        console.log('[App] Custom scheme URL detected');
+        
+        // Extract path and fragment
+        const urlMatch = url.match(/workouttracker:\/\/([^#?]+)([#?].*)?/);
+        if (!urlMatch) {
+          console.warn('[App] Could not parse custom scheme URL');
+          isProcessingDeepLinkRef.current = false;
+          return;
+        }
+        
+        const path = urlMatch[1];
+        const fragment = urlMatch[2] || '';
+        
+        console.log('[App] Parsed - path:', path, 'fragment:', fragment);
+        
+        // DEPRECATED: Deep linking for password reset is deprecated in favor of 6-digit codes
+        // Keeping for backward compatibility with existing links
+        // TODO: Remove after migration period
+        if (path.includes('reset-password')) {
+          console.log('[App] ⚠️ Deprecated password reset deep link detected - redirecting to ForgotPassword');
+          // Redirect to forgot password screen instead
+          if (navigationRef.current) {
+            navigationRef.current.navigate('ForgotPassword');
+          }
+          isProcessingDeepLinkRef.current = false;
+          Alert.alert(
+            'Password Reset',
+            'Please use the 6-digit code verification system. Enter your email to receive a code.',
+            [{ text: 'OK' }]
+          );
+          return;
+        }
+        
+        // DEPRECATED: Deep linking for email verification is deprecated in favor of 6-digit codes
+        // Keeping for backward compatibility with existing links
+        // TODO: Remove after migration period
+        if (path.includes('verify-email') || path.includes('confirm')) {
+          console.log('[App] ⚠️ Deprecated email verification deep link detected');
+          // Try to extract email from token if possible, otherwise redirect to login
+          if (navigationRef.current) {
+            navigationRef.current.navigate('Login');
+          }
+          isProcessingDeepLinkRef.current = false;
+          Alert.alert(
+            'Email Verification',
+            'Please use the 6-digit code verification system. Check your email for the code.',
+            [{ text: 'OK' }]
+          );
+          return;
         }
       }
+      
+      // Handle standard URLs (from web redirects)
+      let urlObj: URL | null = null;
+      try {
+        urlObj = new URL(url);
+      } catch (e) {
+        try {
+          if (url.startsWith('workouttracker://')) {
+            console.log('[App] Custom scheme already handled above');
+            isProcessingDeepLinkRef.current = false;
+            return;
+          } else {
+            urlObj = new URL(url.startsWith('http') ? url : `https://${url}`);
+          }
+        } catch (e2) {
+          console.warn('[App] Could not parse URL:', e, e2);
+          isProcessingDeepLinkRef.current = false;
+          return;
+        }
+      }
+
+      if (!urlObj) {
+        console.warn('[App] urlObj is null after parsing');
+        isProcessingDeepLinkRef.current = false;
+        return;
+      }
+
+      const path = urlObj.pathname || urlObj.hostname;
+      const hostname = urlObj.hostname || '';
+      const params = new URLSearchParams(urlObj.search);
+      const hashString = urlObj.hash.substring(1);
+      const hashParams = new URLSearchParams(hashString);
+      
+      if (__DEV__) {
+        console.log('[App] Parsed URL - Hostname:', hostname, 'Path:', path);
+      }
+
+      // DEPRECATED: Supabase web URL handling for password reset/email verification
+      // These are now handled via 6-digit codes
+      // Keeping for backward compatibility - redirects users to new flow
+      if (hostname.includes('supabase.co') && (path.includes('/auth/v1/verify') || path.includes('/auth/v1'))) {
+        console.log('[App] ⚠️ Deprecated Supabase web URL detected - redirecting to new code-based flow');
+        
+        const type = params.get('type') || 'recovery';
+        
+        if (type === 'recovery') {
+          // Password reset - redirect to forgot password
+          if (navigationRef.current) {
+            navigationRef.current.navigate('ForgotPassword');
+          }
+          Alert.alert(
+            'Password Reset',
+            'Please use the 6-digit code verification system. Enter your email to receive a code.',
+            [{ text: 'OK' }]
+          );
+        } else {
+          // Email verification - redirect to login
+          if (navigationRef.current) {
+            navigationRef.current.navigate('Login');
+          }
+          Alert.alert(
+            'Email Verification',
+            'Please use the 6-digit code verification system. Check your email for the code.',
+            [{ text: 'OK' }]
+          );
+        }
+        
+        isProcessingDeepLinkRef.current = false;
+        return;
+      }
+
+      // DEPRECATED: Other password reset formats
+      // Redirecting to new code-based flow
+      if (path.includes('reset-password') || url.includes('reset-password')) {
+        console.log('[App] ⚠️ Deprecated password reset deep link detected - redirecting to ForgotPassword');
+        if (navigationRef.current) {
+          navigationRef.current.navigate('ForgotPassword');
+        }
+        Alert.alert(
+          'Password Reset',
+          'Please use the 6-digit code verification system. Enter your email to receive a code.',
+          [{ text: 'OK' }]
+        );
+        isProcessingDeepLinkRef.current = false;
+        return;
+      }
+      
+      // DEPRECATED: Email verification formats
+      // Redirecting to new code-based flow
+      if (path.includes('verify-email') || url.includes('verify-email') || url.includes('confirm')) {
+        console.log('[App] ⚠️ Deprecated email verification deep link detected - redirecting to Login');
+        if (navigationRef.current) {
+          navigationRef.current.navigate('Login');
+        }
+        Alert.alert(
+          'Email Verification',
+          'Please use the 6-digit code verification system. Check your email for the code.',
+          [{ text: 'OK' }]
+        );
+        isProcessingDeepLinkRef.current = false;
+        return;
+      }
+      
+      // No matching deep link pattern
+      isProcessingDeepLinkRef.current = false;
+    } catch (error) {
+      console.error('[App] Error parsing deep link:', error);
+      isProcessingDeepLinkRef.current = false;
+      Alert.alert('Error', 'Failed to process the link. Please try again.');
     }
-  }, [isAuthenticated, loading]);
+  };
+
+  const handleEmailVerification = async (token: string, type: string, tokenType: 'access_token' | 'hash' = 'access_token') => {
+    try {
+      const { authService } = await import('./src/services/AuthService');
+      const result = await authService.verifyEmail(token, tokenType);
+      
+      if (result.success) {
+        Alert.alert('Success', 'Your email has been verified! You can now log in.');
+        if (navigationRef.current) {
+          navigationRef.current.navigate('Login');
+        }
+      } else {
+        Alert.alert('Error', result.error || 'Email verification failed. The link may have expired.');
+      }
+    } catch (error) {
+      console.error('[App] Email verification error:', error);
+      Alert.alert('Error', 'Failed to verify email');
+    }
+  };
+
+  // ========== FIX: Updated auth state navigation effect ==========
+  useEffect(() => {
+    // Add a small delay to allow deep links to process first
+    const timeoutId = setTimeout(() => {
+      // Don't override navigation if we're processing a deep link
+      if (isProcessingDeepLinkRef.current) {
+        console.log('[App] 🚫 Auth navigation blocked: deep link processing');
+        return;
+      }
+      
+      // Don't override if we have a pending password reset
+      if (pendingPasswordReset) {
+        console.log('[App] 🚫 Auth navigation blocked: pending password reset');
+        return;
+      }
+      
+      // Don't override if we just processed a deep link (within last 10 seconds)
+      const timeSinceDeepLink = Date.now() - deepLinkProcessedTimeRef.current;
+      if (timeSinceDeepLink < 10000 && deepLinkProcessedTimeRef.current > 0) {
+        console.log('[App] 🚫 Auth navigation blocked: recent deep link', timeSinceDeepLink, 'ms ago');
+        return;
+      }
+
+      if (!loading && navigationRef.current && isNavigationReady) {
+        const currentRoute = navigationRef.current.getCurrentRoute();
+        const currentRouteName = currentRoute?.name;
+        
+        console.log('[App] Auth state check - isAuthenticated:', isAuthenticated, 'currentRoute:', currentRouteName);
+        
+        // NEVER navigate away from ResetPassword regardless of auth state
+        if (currentRouteName === 'ResetPassword') {
+          console.log('[App] ✅ On ResetPassword screen, staying put');
+          return;
+        }
+        
+        if (isAuthenticated) {
+          if (currentRouteName !== 'MainTabs') {
+            console.log('[App] Authenticated, navigating to MainTabs');
+            navigationRef.current.navigate('MainTabs');
+          }
+        } else {
+          // Check if onboarding is needed
+          if (!isOnboardingComplete() && currentRouteName !== 'Onboarding') {
+            console.log('[App] Onboarding not complete, navigating to Onboarding');
+            navigationRef.current.reset({
+              index: 0,
+              routes: [{ name: 'Onboarding' }],
+            });
+            return;
+          }
+          
+          const authScreens = ['Login', 'SignUp', 'ForgotPassword', 'ResetPassword', 'Onboarding'];
+          if (!authScreens.includes(currentRouteName || '')) {
+            console.log('[App] Not authenticated, navigating to Login');
+            navigationRef.current.reset({
+              index: 0,
+              routes: [{ name: 'Login' }],
+            });
+          }
+        }
+      }
+    }, 500); // 500ms delay to allow deep links to process first
+    
+    return () => clearTimeout(timeoutId);
+  }, [isAuthenticated, loading, isNavigationReady, pendingPasswordReset]);
+
+  // Clear pending reset when navigating away from ResetPassword
+  useEffect(() => {
+    if (!isNavigationReady || !navigationRef.current) return;
+    
+    const checkRoute = () => {
+      const currentRoute = navigationRef.current?.getCurrentRoute();
+      if (currentRoute?.name !== 'ResetPassword' && pendingPasswordReset) {
+        console.log('[App] Cleared pending password reset');
+        setPendingPasswordReset(null);
+        deepLinkProcessedTimeRef.current = 0;
+      }
+    };
+
+    // Check periodically
+    const interval = setInterval(checkRoute, 1000);
+    return () => clearInterval(interval);
+  }, [isNavigationReady, pendingPasswordReset]);
+
+  const linking = {
+    prefixes: ['workouttracker://'],
+    config: {
+      screens: {
+        Login: 'login',
+        SignUp: 'signup',
+        ForgotPassword: 'forgot-password',
+      },
+    },
+  };
 
   return (
-    <NavigationContainer ref={navigationRef}>
+    <NavigationContainer
+      ref={navigationRef}
+      linking={linking}
+      onReady={() => {
+        console.log('[App] Navigation ready');
+        setIsNavigationReady(true);
+        if (pendingDeepLinkRef.current) {
+          const pendingUrl = pendingDeepLinkRef.current;
+          pendingDeepLinkRef.current = null;
+          setTimeout(() => {
+            handleDeepLink(pendingUrl);
+          }, 100);
+        }
+      }}
+      onStateChange={(state) => {
+        if (state) {
+          const route = navigationRef.current?.getCurrentRoute();
+          console.log('[App] Navigation state changed. Current route:', route?.name);
+          if (route?.name === 'ResetPassword') {
+            console.log('[App] ✅ ResetPassword screen is active');
+            console.log('[App] Route params:', route.params);
+          }
+        }
+      }}
+    >
       <Stack.Navigator
-        initialRouteName="Login"
+        initialRouteName={showOnboarding ? "Onboarding" : "Login"}
         screenOptions={{
           headerShown: false,
           animation: 'slide_from_right',
         }}
       >
-        {/* Always include Login and SignUp screens */}
+        <Stack.Screen
+          name="Onboarding"
+          component={OnboardingScreen}
+          options={{
+            animation: 'fade',
+            gestureEnabled: false,
+          }}
+        />
         <Stack.Screen
           name="Login"
           component={LoginScreen}
@@ -167,8 +562,34 @@ function AppNavigator() {
             animation: 'slide_from_right',
           }}
         />
-        
-        {/* Always include MainTabs and other authenticated screens */}
+        <Stack.Screen
+          name="ResetPassword"
+          component={ResetPasswordScreen}
+          options={{
+            title: 'Reset Password',
+            animation: 'slide_from_right',
+            gestureEnabled: false, // Prevent swipe back
+          }}
+        />
+        <Stack.Screen
+          name="EnterCode"
+          component={EnterCodeScreen}
+          options={{
+            headerShown: false,
+            animation: 'none',
+            presentation: 'card',
+          }}
+        />
+        <Stack.Screen
+          name="SetNewPassword"
+          component={SetNewPasswordScreen}
+          options={{
+            headerShown: false,
+            animation: 'none',
+            presentation: 'card',
+            gestureEnabled: false,
+          }}
+        />
         <Stack.Screen
           name="MainTabs"
           component={MainTabs}
@@ -245,6 +666,5 @@ function App(): React.JSX.Element {
     </SafeAreaProvider>
   );
 }
-
 
 export default App;

@@ -26,7 +26,6 @@ const ForgotPasswordScreen: React.FC = () => {
   const navigation = useNavigation<ForgotPasswordScreenNavigationProp>();
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
-  const [emailSent, setEmailSent] = useState(false);
 
   const handleResetPassword = async () => {
     if (!email.trim()) {
@@ -44,23 +43,17 @@ const ForgotPasswordScreen: React.FC = () => {
     setLoading(true);
     
     try {
-      const result = await authService.resetPassword(email.trim());
+      const result = await authService.requestPasswordResetCode(email.trim());
       setLoading(false);
 
       if (result.success) {
-        setEmailSent(true);
-        Alert.alert(
-          'Email Sent',
-          'Please check your email for password reset instructions. The link will expire in 1 hour.',
-          [
-            {
-              text: 'OK',
-              onPress: () => navigation.navigate('Login'),
-            },
-          ]
-        );
+        // Navigate to code entry screen
+        navigation.navigate('EnterCode', {
+          email: email.trim(),
+          type: 'password_reset',
+        });
       } else {
-        Alert.alert('Error', result.error || 'Failed to send reset email');
+        Alert.alert('Error', result.error || 'Failed to send verification code');
       }
     } catch (error: any) {
       console.error('[ForgotPasswordScreen] Reset password error:', error);
@@ -94,14 +87,11 @@ const ForgotPasswordScreen: React.FC = () => {
               <Ionicons name="lock-closed" size={64} color={UI_COLORS.PRIMARY} />
               <Text style={styles.title}>Reset Password</Text>
               <Text style={styles.subtitle}>
-                {emailSent
-                  ? 'Check your email for reset instructions'
-                  : 'Enter your email to receive password reset instructions'}
+                Enter your email to receive a verification code
               </Text>
             </View>
 
-            {!emailSent ? (
-              <View style={styles.form}>
+            <View style={styles.form}>
                 {/* Email Input */}
                 <View style={styles.inputContainer}>
                   <Ionicons name="mail-outline" size={20} color={UI_COLORS.DARK} style={styles.inputIcon} />
@@ -128,7 +118,7 @@ const ForgotPasswordScreen: React.FC = () => {
                   {loading ? (
                     <ActivityIndicator color="white" />
                   ) : (
-                    <Text style={styles.resetButtonText}>Send Reset Link</Text>
+                    <Text style={styles.resetButtonText}>Send Verification Code</Text>
                   )}
                 </TouchableOpacity>
 
@@ -140,23 +130,6 @@ const ForgotPasswordScreen: React.FC = () => {
                   <Text style={styles.backToLoginText}>Back to Login</Text>
                 </TouchableOpacity>
               </View>
-            ) : (
-              <View style={styles.successContainer}>
-                <Ionicons name="checkmark-circle" size={80} color={UI_COLORS.SUCCESS} />
-                <Text style={styles.successText}>
-                  Password reset email sent!
-                </Text>
-                <Text style={styles.successSubtext}>
-                  Please check your inbox and follow the instructions to reset your password.
-                </Text>
-                <TouchableOpacity
-                  style={styles.backToLoginButton}
-                  onPress={navigateToLogin}
-                >
-                  <Text style={styles.backToLoginText}>Back to Login</Text>
-                </TouchableOpacity>
-              </View>
-            )}
           </View>
         </SafeAreaView>
       </KeyboardAvoidingView>

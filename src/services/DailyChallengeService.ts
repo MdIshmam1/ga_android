@@ -170,22 +170,245 @@ class DailyChallengeService {
 
   // Check if daily challenge is completed for today
   async isChallengeCompletedToday(): Promise<{ completed: boolean; squatCompleted: boolean; pushupCompleted: boolean }> {
+    if (!this.currentUserId) {
+      await this.initialize();
+    }
+    if (!this.currentUserId) {
+      return { completed: false, squatCompleted: false, pushupCompleted: false };
+    }
+
     try {
       const challenge = await this.getDailyChallenge();
       if (!challenge) {
         return { completed: false, squatCompleted: false, pushupCompleted: false };
       }
 
+      // Check if today is already marked as completed
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const todayString = today.toISOString().split('T')[0];
+
+      const { data: existingCompletion } = await supabase
+        .from('daily_challenge_completions')
+        .select('id')
+        .eq('user_id', this.currentUserId)
+        .eq('completion_date', todayString)
+        .maybeSingle();
+
+      if (existingCompletion) {
+        // Already marked as completed
+        return { completed: true, squatCompleted: true, pushupCompleted: true };
+      }
+
+      // Check actual completion by comparing reps
+      const { supabaseWorkoutService } = await import('./SupabaseWorkoutService');
+      await supabaseWorkoutService.initialize();
+      
+      const todayWorkouts = await supabaseWorkoutService.getWorkoutsForDate(today);
+      
+      // Get exercise IDs
+      const { data: exercises } = await supabase
+        .from('exercises')
+        .select('id, slug')
+        .in('slug', ['squat', 'pushup']);
+
+      if (!exercises || exercises.length === 0) {
+        return { completed: false, squatCompleted: false, pushupCompleted: false };
+      }
+
+      const squatExercise = exercises.find(e => e.slug === 'squat');
+      const pushupExercise = exercises.find(e => e.slug === 'pushup');
+
+      // Calculate reps for each exercise
+      const squatReps = todayWorkouts
+        .filter(w => w.exerciseId === 'squat')
+        .reduce((sum, w) => sum + w.value, 0);
+      
+      const pushupReps = todayWorkouts
+        .filter(w => w.exerciseId === 'pushup')
+        .reduce((sum, w) => sum + w.value, 0);
+
+      const squatCompleted = challenge.squatReps === null || squatReps >= challenge.squatReps;
+      const pushupCompleted = challenge.pushupReps === null || pushupReps >= challenge.pushupReps;
+
+      // Both must be completed if both are set
+      const completed = (challenge.squatReps === null || squatCompleted) && 
+                        (challenge.pushupReps === null || pushupCompleted);
+
+      return { completed, squatCompleted, pushupCompleted };
+    } catch (error) {
+      console.error('[DailyChallengeService] Error checking challenge completion:', error);
+      return { completed: false, squatCompleted: false, pushupCompleted: false };
+    }
+  }
+
+  /**
+   * Check if daily challenge is completed and return detailed status
+   */
+  async checkDailyChallengeCompletion(): Promise<{ 
+    completed: boolean; 
+    squatCompleted: boolean; 
+    pushupCompleted: boolean;
+    squatReps: number;
+    pushupReps: number;
+    squatTarget: number | null;
+    pushupTarget: number | null;
+  }> {
+    if (!this.currentUserId) {
+      await this.initialize();
+    }
+    if (!this.currentUserId) {
+      return { 
+        completed: false, 
+        squatCompleted: false, 
+        pushupCompleted: false,
+        squatReps: 0,
+        pushupReps: 0,
+        squatTarget: null,
+        pushupTarget: null,
+      };
+    }
+
+    try {
+      const challenge = await this.getDailyChallenge();
+      if (!challenge) {
+        return { 
+          completed: false, 
+          squatCompleted: false, 
+          pushupCompleted: false,
+          squatReps: 0,
+          pushupReps: 0,
+          squatTarget: null,
+          pushupTarget: null,
+        };
+      }
+
       // Get today's workout data
       const today = new Date();
       today.setHours(0, 0, 0, 0);
       
-      // This would need to integrate with WorkoutTrackingService
-      // For now, return false as placeholder
-      return { completed: false, squatCompleted: false, pushupCompleted: false };
+      const { supabaseWorkoutService } = await import('./SupabaseWorkoutService');
+      await supabaseWorkoutService.initialize();
+      const todayWorkouts = await supabaseWorkoutService.getWorkoutsForDate(today);
+
+      // Calculate reps for each exercise
+      const squatReps = todayWorkouts
+        .filter(w => w.exerciseId === 'squat')
+        .reduce((sum, w) => sum + w.value, 0);
+      
+      const pushupReps = todayWorkouts
+        .filter(w => w.exerciseId === 'pushup')
+        .reduce((sum, w) => sum + w.value, 0);
+
+      const squatCompleted = challenge.squatReps === null || squatReps >= challenge.squatReps;
+      const pushupCompleted = challenge.pushupReps === null || pushupReps >= challenge.pushupReps;
+
+      // Both must be completed if both are set
+      const completed = (challenge.squatReps === null || squatCompleted) && 
+                        (challenge.pushupReps === null || pushupCompleted);
+
+      return {
+        completed,
+        squatCompleted,
+        pushupCompleted,
+        squatReps,
+        pushupReps,
+        squatTarget: challenge.squatReps,
+        pushupTarget: challenge.pushupReps,
+      };
     } catch (error) {
-      console.error('[DailyChallengeService] Error checking challenge completion:', error);
-      return { completed: false, squatCompleted: false, pushupCompleted: false };
+      console.error('[DailyChallengeService] Error checking daily challenge completion:', error);
+      return { 
+        completed: false, 
+        squatCompleted: false, 
+        pushupCompleted: false,
+        squatReps: 0,
+        pushupReps: 0,
+        squatTarget: null,
+        pushupTarget: null,
+      };
+    }
+  }
+
+  /**
+   * Mark a date as having completed the daily challenge
+   */
+  async markDailyChallengeCompleted(date: Date): Promise<boolean> {
+    if (!this.currentUserId) {
+      await this.initialize();
+    }
+    if (!this.currentUserId) {
+      return false;
+    }
+
+    try {
+      const dateString = date.toISOString().split('T')[0];
+
+      // Check if already exists
+      const { data: existing } = await supabase
+        .from('daily_challenge_completions')
+        .select('id')
+        .eq('user_id', this.currentUserId)
+        .eq('completion_date', dateString)
+        .maybeSingle();
+
+      if (existing) {
+        // Already marked, return true
+        return true;
+      }
+
+      // Insert new completion
+      const { error } = await supabase
+        .from('daily_challenge_completions')
+        .insert({
+          user_id: this.currentUserId,
+          completion_date: dateString,
+        });
+
+      if (error) {
+        console.error('[DailyChallengeService] Error marking completion:', error);
+        return false;
+      }
+
+      return true;
+    } catch (error) {
+      console.error('[DailyChallengeService] Error marking daily challenge completed:', error);
+      return false;
+    }
+  }
+
+  /**
+   * Get completed dates within a date range
+   */
+  async getCompletedDates(startDate: Date, endDate: Date): Promise<string[]> {
+    if (!this.currentUserId) {
+      await this.initialize();
+    }
+    if (!this.currentUserId) {
+      return [];
+    }
+
+    try {
+      const startString = startDate.toISOString().split('T')[0];
+      const endString = endDate.toISOString().split('T')[0];
+
+      const { data: completions, error } = await supabase
+        .from('daily_challenge_completions')
+        .select('completion_date')
+        .eq('user_id', this.currentUserId)
+        .gte('completion_date', startString)
+        .lte('completion_date', endString)
+        .order('completion_date', { ascending: true });
+
+      if (error) {
+        console.error('[DailyChallengeService] Error getting completed dates:', error);
+        return [];
+      }
+
+      return (completions || []).map(c => c.completion_date);
+    } catch (error) {
+      console.error('[DailyChallengeService] Error getting completed dates:', error);
+      return [];
     }
   }
 }

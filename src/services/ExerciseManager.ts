@@ -3,6 +3,7 @@ import { BaseExerciseDetector, ExerciseDetectionResult } from './exercises/BaseE
 import { createExerciseDetector, getAllExerciseDetectors } from './exercises';
 import { SquatDetector } from './exercises/SquatDetector';
 import { PushUpDetector } from './exercises/PushUpDetector';
+import { detectBodyOrientation } from '../utils/poseUtils';
 
 /**
  * Exercise manager that orchestrates exercise detection and rep counting
@@ -11,11 +12,6 @@ export class ExerciseManager {
   private detectors: BaseExerciseDetector[] = [];
   private currentDetector: BaseExerciseDetector | null = null;
   private currentExercise: Exercise | null = null;
-  private detectionHistory: ExerciseDetectionResult[] = [];
-  private readonly historySize = 30; // Keep 1 second of history at 30fps
-
-  // Rep counting is now handled by individual detectors (state machine based)
-  // This manager just tracks the overall state
 
   constructor() {
     // Initialize all available detectors
@@ -24,6 +20,7 @@ export class ExerciseManager {
 
   /**
    * Process landmarks and detect exercises
+   * Uses body orientation as the PRIMARY selector: standing = squat, horizontal = push-up
    */
   processFrame(landmarks: Landmark[]): {
     detectedExercise: Exercise | null;
@@ -42,103 +39,74 @@ export class ExerciseManager {
       };
     }
 
-    // Try to detect which exercise is being performed
-    let bestMatch: {
-      detector: BaseExerciseDetector;
-      result: ExerciseDetectionResult;
-    } | null = null;
-    let bestConfidence = 0;
-
-    // Check all detectors
-    for (const detector of this.detectors) {
-      const result = detector.detect(landmarks);
-      if (result.detected && result.confidence > bestConfidence) {
-        bestConfidence = result.confidence;
-        bestMatch = { detector, result };
+    // Detect body orientation - this is the PRIMARY selector
+    const bodyOrientation = detectBodyOrientation(landmarks);
+    
+    // Select detector based ONLY on body orientation
+    let selectedDetector: BaseExerciseDetector | null = null;
+    
+    if (bodyOrientation === 'standing') {
+      // Standing = Squat
+      selectedDetector = this.detectors.find(d => d instanceof SquatDetector) || null;
+      if (selectedDetector && this.currentDetector !== selectedDetector) {
+        console.log(`[ExerciseManager] Orientation: standing → Using SquatDetector`);
       }
-    }
-
-    // If we found a match, use it (lower threshold for stance detection)
-    // Stance detection may have lower confidence but still needs to be shown
-    if (bestMatch && (bestMatch.result.confidence >= 0.5 || bestMatch.result.metadata?.stanceStatus)) {
-      // Switch detector if exercise changed or if we don't have a current detector yet
-      if (this.currentDetector !== bestMatch.detector || !this.currentExercise) {
-        this.switchExercise(bestMatch.detector.getExercise());
-        this.currentDetector = bestMatch.detector;
+    } else if (bodyOrientation === 'horizontal') {
+      // Horizontal = Push-up
+      selectedDetector = this.detectors.find(d => d instanceof PushUpDetector) || null;
+      if (selectedDetector && this.currentDetector !== selectedDetector) {
+        console.log(`[ExerciseManager] Orientation: horizontal → Using PushUpDetector`);
       }
-
-      // Add to history
-      this.detectionHistory.push(bestMatch.result);
-      if (this.detectionHistory.length > this.historySize) {
-        this.detectionHistory.shift();
+    } else {
+      // Unknown orientation - don't detect anything
+      if (this.currentDetector) {
+        this.reset();
       }
-
-      // Get rep count from detector
-      let repCount = 0;
-      if (bestMatch.detector instanceof SquatDetector || 
-          bestMatch.detector instanceof PushUpDetector) {
-        repCount = (bestMatch.detector as any).getRepCount?.() || 0;
-      } else if (bestMatch.result.metadata?.repCount !== undefined) {
-        repCount = bestMatch.result.metadata.repCount;
-      }
-
-      // Debug: Log current state periodically (every 30 frames = ~1 second)
-      if (this.detectionHistory.length % 30 === 0) {
-        const state = bestMatch.result.metadata?.state || 'unknown';
-        console.log(`[ExerciseManager] Exercise: ${this.currentExercise?.name}, State: ${state}, Phase: ${bestMatch.result.phase}, Reps: ${repCount}, Confidence: ${(bestMatch.result.confidence * 100).toFixed(1)}%`);
-      }
-
       return {
-        detectedExercise: this.currentExercise,
-        confidence: bestMatch.result.confidence,
-        phase: bestMatch.result.phase as 'up' | 'down' | 'rest' | 'transition',
-        repCount: repCount,
-        metadata: bestMatch.result.metadata,
+        detectedExercise: null,
+        confidence: 0,
+        phase: 'rest',
+        repCount: 0,
+        metadata: {},
       };
     }
 
-    // No exercise detected
-    if (this.currentDetector) {
-      // If we had a detector but lost detection, keep it for a bit (hysteresis)
-      // This prevents flickering when detection is temporarily lost
-      const recentDetections = this.detectionHistory.slice(-10);
-      const recentConfidence = recentDetections.reduce(
-        (sum, r) => sum + r.confidence,
-        0
-      ) / recentDetections.length;
-
-      if (recentConfidence > 0.5) {
-        // Still likely doing the exercise, just low confidence this frame
-        // Get rep count from current detector if available
-        let repCount = 0;
-        if (this.currentDetector && (this.currentDetector as any).getRepCount) {
-          repCount = (this.currentDetector as any).getRepCount();
-        }
-        
-        // Get metadata from most recent detection
-        const recentMetadata = this.detectionHistory.length > 0 
-          ? this.detectionHistory[this.detectionHistory.length - 1].metadata 
-          : {};
-        
-        return {
-          detectedExercise: this.currentExercise,
-          confidence: recentConfidence,
-          phase: 'rest',
-          repCount: repCount,
-          metadata: recentMetadata,
-        };
-      }
+    // If no detector found for this orientation, return no exercise
+    if (!selectedDetector) {
+      return {
+        detectedExercise: null,
+        confidence: 0,
+        phase: 'rest',
+        repCount: 0,
+        metadata: {},
+      };
     }
 
-    // Reset if no exercise detected for a while
-    this.reset();
+    // Call the selected detector
+    const result = selectedDetector.detect(landmarks);
 
+    // Update current detector if it changed
+    if (this.currentDetector !== selectedDetector) {
+      this.switchExercise(selectedDetector.getExercise());
+      this.currentDetector = selectedDetector;
+    }
+
+    // Get rep count from detector
+    let repCount = 0;
+    if (selectedDetector instanceof SquatDetector || 
+        selectedDetector instanceof PushUpDetector) {
+      repCount = (selectedDetector as any).getRepCount?.() || 0;
+    } else if (result.metadata?.repCount !== undefined) {
+      repCount = result.metadata.repCount;
+    }
+
+    // Return the result
     return {
-      detectedExercise: null,
-      confidence: 0,
-      phase: 'rest',
-      repCount: 0,
-      metadata: {},
+      detectedExercise: this.currentExercise,
+      confidence: result.confidence,
+      phase: result.phase as 'up' | 'down' | 'rest' | 'transition',
+      repCount: repCount,
+      metadata: result.metadata,
     };
   }
 
@@ -149,9 +117,6 @@ export class ExerciseManager {
    */
   private switchExercise(exercise: Exercise): void {
     if (this.currentExercise?.id !== exercise.id) {
-      // Reset detection history when switching exercises
-      this.detectionHistory = [];
-
       this.currentExercise = exercise;
       console.log(`[ExerciseManager] Switched to exercise: ${exercise.name}`);
     }
@@ -163,7 +128,6 @@ export class ExerciseManager {
   reset(): void {
     this.currentDetector = null;
     this.currentExercise = null;
-    this.detectionHistory = [];
 
     // Reset all detectors
     this.detectors.forEach(detector => detector.reset());

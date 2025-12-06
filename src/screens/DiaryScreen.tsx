@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
   ScrollView,
   TouchableOpacity,
 } from 'react-native';
+import { useFocusEffect } from '@react-navigation/native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { UI_COLORS } from '../utils/constants';
 import DatePicker from '../components/DatePicker';
@@ -19,11 +20,7 @@ const DiaryScreen: React.FC = () => {
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
   const [workoutEntries, setWorkoutEntries] = useState<WorkoutRecord[]>([]);
 
-  useEffect(() => {
-    loadWorkouts();
-  }, [selectedDate]);
-
-  const loadWorkouts = async () => {
+  const loadWorkouts = useCallback(async () => {
     try {
       // Initialize service if needed
       await supabaseWorkoutService.initialize();
@@ -32,11 +29,31 @@ const DiaryScreen: React.FC = () => {
     } catch (error) {
       console.error('[DiaryScreen] Error loading workouts:', error);
     }
+  }, [selectedDate]);
+
+  useEffect(() => {
+    loadWorkouts();
+  }, [loadWorkouts]);
+
+  // Refresh workouts when screen comes into focus (e.g., after returning from Camera screen)
+  useFocusEffect(
+    useCallback(() => {
+      loadWorkouts();
+    }, [loadWorkouts])
+  );
+
+
+  const formatTime = (timestamp: number) => {
+    const date = new Date(timestamp);
+    return date.toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
   };
 
-  const formatDate = (timestamp: number) => {
+  const formatDateTime = (timestamp: number) => {
     const date = new Date(timestamp);
-    return date.toLocaleDateString('en-US', {
+    return date.toLocaleString('en-US', {
       month: 'short',
       day: 'numeric',
       hour: '2-digit',
@@ -44,34 +61,74 @@ const DiaryScreen: React.FC = () => {
     });
   };
 
-  const formatValue = (exerciseId: string, value: number): string => {
-    return `${value} reps`;
-  };
+  // Group workouts by session, then by exercise, then by set
+  interface SessionGroup {
+    sessionId: string;
+    startTime: number;
+    endTime: number | null;
+    exercises: Map<string, {
+      exerciseId: string;
+      exerciseName: string;
+      sets: Array<{
+        setNumber: number;
+        reps: number;
+      }>;
+    }>;
+  }
 
-  // Group workouts by set
-  const groupedWorkouts = workoutEntries.reduce((acc, workout) => {
-    const key = `${workout.exerciseId}-${workout.setNumber}`;
-    if (!acc[key]) {
-      acc[key] = {
+  const sessionsMap = new Map<string, SessionGroup>();
+
+  workoutEntries.forEach((workout) => {
+    const sessionId = workout.sessionId || 'unknown';
+    
+    if (!sessionsMap.has(sessionId)) {
+      sessionsMap.set(sessionId, {
+        sessionId,
+        startTime: workout.sessionStartTime || workout.timestamp,
+        endTime: workout.sessionEndTime || null,
+        exercises: new Map(),
+      });
+    }
+
+    const session = sessionsMap.get(sessionId)!;
+    
+    if (!session.exercises.has(workout.exerciseId)) {
+      session.exercises.set(workout.exerciseId, {
         exerciseId: workout.exerciseId,
         exerciseName: workout.exerciseName,
-        setNumber: workout.setNumber,
-        workouts: [],
-        total: 0,
-      };
+        sets: [],
+      });
     }
-    acc[key].workouts.push(workout);
-    acc[key].total += workout.value;
-    return acc;
-  }, {} as Record<string, { exerciseId: string; exerciseName: string; setNumber: number; workouts: WorkoutRecord[]; total: number }>);
 
-  const filteredEntries = Object.values(groupedWorkouts).sort((a, b) => {
-    // Sort by set number, then by exercise name
-    if (a.setNumber !== b.setNumber) {
-      return a.setNumber - b.setNumber;
+    const exercise = session.exercises.get(workout.exerciseId)!;
+    
+    // Check if this set number already exists, if so add reps to it
+    const existingSet = exercise.sets.find(s => s.setNumber === workout.setNumber);
+    if (existingSet) {
+      existingSet.reps += workout.value;
+    } else {
+      exercise.sets.push({
+        setNumber: workout.setNumber,
+        reps: workout.value,
+      });
     }
-    return a.exerciseName.localeCompare(b.exerciseName);
   });
+
+  // Convert to array and sort by session start time (oldest first)
+  // This ensures Session 1 is the first session of the day chronologically
+  const sessionsSorted = Array.from(sessionsMap.values()).sort((a, b) => {
+    return a.startTime - b.startTime; // Oldest first
+  });
+  
+  // Assign session numbers based on chronological order
+  // Session 1 = oldest, Session N = newest
+  const sessionsWithNumbers = sessionsSorted.map((session, index) => ({
+    ...session,
+    sessionNumber: index + 1, // Session 1, 2, 3, etc. based on chronological order
+  }));
+  
+  // Reverse to show newest first, but keep chronological numbering
+  const sessions = sessionsWithNumbers.reverse();
 
   return (
     <GradientBackground>
@@ -96,7 +153,7 @@ const DiaryScreen: React.FC = () => {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {filteredEntries.length === 0 ? (
+        {sessions.length === 0 ? (
           <View style={styles.emptyState}>
             <Ionicons name="barbell-outline" size={50} color="#999" />
             <Text style={styles.emptyStateText}>
@@ -105,37 +162,61 @@ const DiaryScreen: React.FC = () => {
             </Text>
           </View>
         ) : (
-          filteredEntries.map((group, index) => (
-            <View key={`${group.exerciseId}-${group.setNumber}-${index}`} style={styles.entryCard}>
-              <View style={styles.entryHeader}>
-                <View style={styles.entryMetadata}>
+          sessions.map((session) => {
+            const sessionNumber = session.sessionNumber; // Already assigned based on chronological order
+            return (
+            <View key={session.sessionId} style={styles.sessionCard}>
+              {/* Session Header */}
+              <View style={styles.sessionHeader}>
+                <View style={styles.sessionHeaderLeft}>
                   <Ionicons
-                    name="fitness-outline"
+                    name="videocam"
                     size={20}
                     color={UI_COLORS.PRIMARY}
                   />
-                  <Text style={styles.entryDate}>
-                    {formatDate(group.workouts[0]?.timestamp || Date.now())}
-                  </Text>
-                </View>
-              </View>
-              <View style={styles.entryContent}>
-                <Text style={styles.exerciseName}>{group.exerciseName}</Text>
-                <View style={styles.statsRow}>
-                  <View style={styles.statItem}>
-                    <Text style={styles.statLabel}>Set</Text>
-                    <Text style={styles.statValue}>{group.setNumber}</Text>
-                  </View>
-                  <View style={styles.statItem}>
-                    <Text style={styles.statLabel}>Reps</Text>
-                    <Text style={styles.statValue}>
-                      {formatValue(group.exerciseId, group.total)}
+                  <View style={styles.sessionTimeContainer}>
+                    <Text style={styles.sessionTimeLabel}>Session {sessionNumber}</Text>
+                    <Text style={styles.sessionTime}>
+                      {formatTime(session.startTime)}
+                      {session.endTime ? ` - ${formatTime(session.endTime)}` : ' - In Progress'}
                     </Text>
                   </View>
                 </View>
               </View>
+
+              {/* Exercises in this session */}
+              <View style={styles.exercisesContainer}>
+                {Array.from(session.exercises.values()).map((exercise, exerciseIndex) => {
+                  // Sort sets by set number
+                  const sortedSets = [...exercise.sets].sort((a, b) => a.setNumber - b.setNumber);
+                  const totalReps = sortedSets.reduce((sum, set) => sum + set.reps, 0);
+
+                  return (
+                    <View key={`${exercise.exerciseId}-${exerciseIndex}`} style={styles.exerciseCard}>
+                      {/* Exercise Header */}
+                      <View style={styles.exerciseHeader}>
+                        <Text style={styles.exerciseName}>{exercise.exerciseName}</Text>
+                        <Text style={styles.totalReps}>{totalReps} reps total</Text>
+                      </View>
+
+                      {/* Sets */}
+                      <View style={styles.setsContainer}>
+                        {sortedSets.map((set, setIndex) => (
+                          <View key={`set-${set.setNumber}-${setIndex}`} style={styles.setItem}>
+                            <View style={styles.setInfo}>
+                              <Text style={styles.setLabel}>Set {set.setNumber}</Text>
+                              <Text style={styles.setReps}>{set.reps} reps</Text>
+                            </View>
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
             </View>
-          ))
+            );
+          })
         )}
       </ScrollView>
         </SafeAreaView>
@@ -173,54 +254,96 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 24,
   },
-  entryCard: {
+  sessionCard: {
     backgroundColor: 'white',
-    borderRadius: 12,
+    borderRadius: 16,
     padding: 16,
-    marginBottom: 12,
+    marginBottom: 16,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
-    elevation: 2,
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 3,
   },
-  entryHeader: {
+  sessionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 16,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E0E0E0',
   },
-  entryMetadata: {
+  sessionHeaderLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 12,
+    flex: 1,
   },
-  entryDate: {
-    fontSize: 12,
-    color: '#666',
+  sessionTimeContainer: {
+    flex: 1,
   },
-  entryContent: {
-    gap: 8,
+  sessionTimeLabel: {
+    fontSize: 11,
+    color: '#999',
+    textTransform: 'uppercase',
+    marginBottom: 2,
   },
-  exerciseName: {
-    fontSize: 18,
+  sessionTime: {
+    fontSize: 14,
     fontWeight: '600',
     color: UI_COLORS.DARK,
   },
-  statsRow: {
+  exercisesContainer: {
+    gap: 12,
+  },
+  exerciseCard: {
+    backgroundColor: '#F9F9F9',
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 8,
+  },
+  exerciseHeader: {
     flexDirection: 'row',
-    gap: 20,
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
   },
-  statItem: {
-    gap: 4,
-  },
-  statLabel: {
-    fontSize: 12,
-    color: '#999',
-    textTransform: 'uppercase',
-  },
-  statValue: {
+  exerciseName: {
     fontSize: 16,
+    fontWeight: '600',
+    color: UI_COLORS.DARK,
+  },
+  totalReps: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: UI_COLORS.PRIMARY,
+  },
+  setsContainer: {
+    gap: 8,
+  },
+  setItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    backgroundColor: 'white',
+    borderRadius: 8,
+  },
+  setInfo: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flex: 1,
+  },
+  setLabel: {
+    fontSize: 14,
+    color: '#666',
+    fontWeight: '500',
+  },
+  setReps: {
+    fontSize: 14,
     fontWeight: '600',
     color: UI_COLORS.PRIMARY,
   },

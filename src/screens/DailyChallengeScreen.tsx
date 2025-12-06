@@ -54,13 +54,14 @@ const DailyChallengeScreen: React.FC = () => {
         lastUpdated: Date.now(),
       };
 
-      // Validate that at least one exercise is enabled
+      // If no exercises are enabled, allow saving to clear the challenge
       if (!squatEnabled && !pushupEnabled) {
-        // Could show an alert here
+        await dailyChallengeService.setDailyChallenge(challenge);
+        navigation.goBack();
         return;
       }
 
-      // Validate rep counts
+      // Validate rep counts for enabled exercises
       if (squatEnabled && (!squatReps || isNaN(Number(squatReps)) || Number(squatReps) <= 0)) {
         // Could show an alert here
         return;
@@ -257,10 +258,14 @@ const DailyChallengeScreen: React.FC = () => {
                 (!squatEnabled && !pushupEnabled) && styles.saveButtonDisabled,
               ]}
               onPress={handleSave}
-              disabled={!squatEnabled && !pushupEnabled}
               activeOpacity={0.8}
             >
-              <Text style={styles.saveButtonText}>Save Daily Challenge</Text>
+              <Text style={[
+                styles.saveButtonText,
+                (!squatEnabled && !pushupEnabled) && styles.saveButtonTextDisabled
+              ]}>
+                Save Daily Challenge
+              </Text>
             </TouchableOpacity>
           </ScrollView>
         </SafeAreaView>
@@ -413,6 +418,9 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: 'bold',
     color: 'white',
+  },
+  saveButtonTextDisabled: {
+    color: '#999',
   },
 });
 

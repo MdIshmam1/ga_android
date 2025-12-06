@@ -83,9 +83,9 @@ const CameraScreen: React.FC = () => {
     }
 
     if (landmarks.hasPose && landmarks.landmarks && landmarks.landmarks.length > 0) {
-      // Update activity time for workout tracking
+      // Don't update activity time here - only update when reps are actually recorded
+      // This allows 30-second breaks to be detected properly
       const now = Date.now();
-      supabaseWorkoutService.updateActivity(now);
       setLastPoseDetectedTime(now);
 
       // Note: MediaPipe coordinates are normalized (0-1) and relative to image buffer
@@ -95,11 +95,44 @@ const CameraScreen: React.FC = () => {
       // Process exercise detection with raw landmarks
       const detectionResult = exerciseManager.processFrame(landmarks.landmarks);
       
-      // ========== EXTRACT STANCE INFO (new) ==========
+      // ========== EXTRACT STATUS INFO (handles both detector types) ==========
       const metadata = detectionResult.metadata || {};
-      const properStance = metadata.isProperStance ?? false;
-      const status = metadata.stanceStatus ?? 'WAITING_FOR_STANCE';
-      const message = metadata.message ?? null;
+      
+      // Detect which type of detector is returning results
+      const hasStanceStatus = 'stanceStatus' in metadata;
+      const hasCalibrationStatus = 'calibrationStatus' in metadata;
+      
+      let status: string;
+      let properStance: boolean;
+      let message: string | null = null;
+      
+      if (hasStanceStatus) {
+        // SquatDetector path - uses stance detection
+        status = metadata.stanceStatus;
+        properStance = metadata.isProperStance ?? false;
+        message = metadata.message ?? null;
+      } else if (hasCalibrationStatus) {
+        // PushUpDetector path - uses calibration only (no stance requirement)
+        const calibrationStatus = metadata.calibrationStatus;
+        if (calibrationStatus === 'CALIBRATING') {
+          status = 'CALIBRATING';
+          properStance = true; // No stance check for push-ups, always "proper"
+          message = null;
+        } else if (calibrationStatus === 'READY') {
+          status = 'READY';
+          properStance = true;
+          message = null;
+        } else {
+          status = 'CALIBRATING';
+          properStance = true;
+          message = null;
+        }
+      } else {
+        // No detector active yet
+        status = 'WAITING_FOR_STANCE';
+        properStance = false;
+        message = null;
+      }
       
       setIsProperStance(properStance);
       setStanceStatus(status);
@@ -171,16 +204,34 @@ const CameraScreen: React.FC = () => {
   const handleToggleRecording = async () => {
     if (isRecording) {
       // Stop recording
+      console.log('[CameraScreen] 🛑 STOP RECORDING button pressed');
       const success = await cameraRef.current?.stopRecording();
       if (success) {
         setIsRecording(false);
+        // End workout session when recording stops
+        console.log('[CameraScreen] ✅ Recording stopped, ending workout session');
+        await supabaseWorkoutService.endWorkoutSession();
+        // Reset session state to ensure next recording creates a new session
+        supabaseWorkoutService.resetSession();
+        console.log('[CameraScreen] ✅ Session cleared, ready for next recording');
         Alert.alert('Recording Stopped', 'Your workout has been saved!');
       }
     } else {
       // Start recording
+      console.log('[CameraScreen] ▶️ START RECORDING button pressed');
       const success = await cameraRef.current?.startRecording();
       if (success) {
         setIsRecording(true);
+        // Start a new workout session when recording starts
+        // This will automatically end any existing session first
+        console.log('[CameraScreen] ✅ Recording started, creating NEW workout session');
+        const newSession = await supabaseWorkoutService.startWorkoutSession();
+        if (newSession) {
+          console.log('[CameraScreen] ✅ New session created:', newSession.id);
+        } else {
+          console.error('[CameraScreen] ❌ Failed to create new session');
+          Alert.alert('Error', 'Failed to create workout session');
+        }
       } else {
         Alert.alert('Error', 'Failed to start recording');
       }

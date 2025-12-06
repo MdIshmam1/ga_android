@@ -19,6 +19,7 @@ interface AuthContextType {
   signIn: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   signUp: (email: string, password: string, username: string) => Promise<{ success: boolean; error?: string; requiresVerification?: boolean }>;
   signOut: () => Promise<void>;
+  refreshUser: () => Promise<void>; // Refresh user profile from database
 }
 
 const AuthContext = createContext<AuthContextType>({
@@ -30,6 +31,7 @@ const AuthContext = createContext<AuthContextType>({
   signIn: async () => ({ success: false }),
   signUp: async () => ({ success: false }),
   signOut: async () => {},
+  refreshUser: async () => {},
 });
 
 export const useAuth = () => useContext(AuthContext);
@@ -303,6 +305,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const refreshUser = async () => {
+    try {
+      const { data: { session: currentSession } } = await supabase.auth.getSession();
+      if (currentSession?.user) {
+        const profile = await loadUserProfile(currentSession.user.id);
+        if (profile) {
+          const updatedUser: User = {
+            id: profile.id,
+            email: profile.email,
+            username: profile.username,
+            avatarUrl: profile.avatar_url,
+          };
+          setUser(updatedUser);
+        }
+      }
+    } catch (error) {
+      console.error('[AuthProvider] Refresh user error:', error);
+    }
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -314,6 +336,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signIn,
         signUp,
         signOut,
+        refreshUser,
       }}
     >
       {children}

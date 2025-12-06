@@ -46,12 +46,13 @@ type ProfileScreenNavigationProp = NativeStackNavigationProp<RootStackParamList>
 const ProfileScreen: React.FC = () => {
   const navigation = useNavigation<ProfileScreenNavigationProp>();
   const route = useRoute();
-  const { user, signOut } = useAuth();
+  const { user, signOut, refreshUser } = useAuth();
   const [achievements, setAchievements] = useState<AchievementStats[]>([]);
   const [dailyStreak, setDailyStreak] = useState<number>(0);
   const [longestStreak, setLongestStreak] = useState<number>(0);
   const [refreshing, setRefreshing] = useState(false);
   const [expandedAchievements, setExpandedAchievements] = useState<Set<string>>(new Set());
+  const [expandedChallengeSections, setExpandedChallengeSections] = useState<Set<string>>(new Set(['social'])); // Social expanded by default
   const [activeChallenges, setActiveChallenges] = useState<Array<{
     id: string;
     exerciseName: string;
@@ -392,6 +393,9 @@ const ProfileScreen: React.FC = () => {
       const result = await authService.updateProfile(updates);
       
       if (result.success) {
+        // Refresh user data in AuthContext to update UI
+        await refreshUser();
+        
         // Update local state
         if (editingField === 'height') {
           setHeight(editValue);
@@ -697,6 +701,9 @@ const ProfileScreen: React.FC = () => {
       const result = await authService.updateProfile(updates);
       
       if (result.success) {
+        // Refresh user data in AuthContext to update UI
+        await refreshUser();
+        
         // Reload profile data to ensure UI reflects saved changes
         await loadProfileData();
         setProfileEditModalVisible(false);
@@ -757,6 +764,9 @@ const ProfileScreen: React.FC = () => {
           return;
         }
       }
+
+      // Refresh user data in AuthContext to update UI
+      await refreshUser();
 
       setProfileInfoModalVisible(false);
       Alert.alert('Success', 'Profile information updated successfully');
@@ -924,6 +934,7 @@ const ProfileScreen: React.FC = () => {
         {/* Active Challenges Section */}
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Active Challenges</Text>
+          
           {activeChallenges.length === 0 ? (
             <View style={styles.emptyState}>
               <Ionicons name="trophy-outline" size={48} color={UI_COLORS.LIGHT} />
@@ -933,14 +944,54 @@ const ProfileScreen: React.FC = () => {
               </Text>
             </View>
           ) : (
-            activeChallenges.map((challenge) => {
-              const progressPercent = challenge.targetReps 
-                ? Math.min(100, (challenge.progress / challenge.targetReps) * 100)
-                : 0;
-              const isCompleted = challenge.targetReps && challenge.progress >= challenge.targetReps;
+            <>
+              {/* Social Challenges */}
+              <TouchableOpacity
+                style={styles.challengeSectionHeader}
+                onPress={() => {
+                  setExpandedChallengeSections(prev => {
+                    const newSet = new Set(prev);
+                    if (newSet.has('social')) {
+                      newSet.delete('social');
+                    } else {
+                      newSet.add('social');
+                    }
+                    return newSet;
+                  });
+                }}
+                activeOpacity={0.7}
+              >
+                <View style={styles.challengeSectionHeaderLeft}>
+                  <Ionicons 
+                    name={expandedChallengeSections.has('social') ? "chevron-down" : "chevron-forward"} 
+                    size={20} 
+                    color={UI_COLORS.DARK} 
+                  />
+                  <Ionicons name="people-outline" size={20} color={UI_COLORS.SECONDARY} style={styles.challengeSectionIcon} />
+                  <Text style={styles.challengeSectionTitle}>
+                    Social Challenges
+                  </Text>
+                  <Text style={styles.challengeSectionCount}>
+                    ({activeChallenges.filter(c => !c.isDaily).length})
+                  </Text>
+                </View>
+              </TouchableOpacity>
               
-              // Pending challenges need acceptance
-              if (challenge.isPending) {
+              {expandedChallengeSections.has('social') && (
+                <View style={styles.challengeSectionContent}>
+                  {activeChallenges.filter(c => !c.isDaily).length === 0 ? (
+                    <View style={styles.emptyChallengeState}>
+                      <Text style={styles.emptyChallengeText}>No social challenges</Text>
+                    </View>
+                  ) : (
+                    activeChallenges.filter(c => !c.isDaily).map((challenge) => {
+                      const progressPercent = challenge.targetReps 
+                        ? Math.min(100, (challenge.progress / challenge.targetReps) * 100)
+                        : 0;
+                      const isCompleted = challenge.targetReps && challenge.progress >= challenge.targetReps;
+                      
+                      // Pending challenges need acceptance
+                      if (challenge.isPending) {
                 return (
                   <View key={`${challenge.id}-pending`} style={[styles.challengeCard, styles.pendingChallengeCard]}>
                     <View style={styles.challengeHeader}>
@@ -1040,8 +1091,12 @@ const ProfileScreen: React.FC = () => {
                     </Text>
                   </View>
                 </View>
-              );
-            })
+                      );
+                    })
+                  )}
+                </View>
+              )}
+            </>
           )}
         </View>
 
@@ -2127,6 +2182,51 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     opacity: 0.6,
     lineHeight: 24,
+  },
+  challengeSectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 4,
+    marginBottom: 8,
+    borderRadius: 8,
+    backgroundColor: '#F9F9F9',
+  },
+  challengeSectionHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  challengeSectionIcon: {
+    marginLeft: 4,
+  },
+  challengeSectionTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: UI_COLORS.DARK,
+    flex: 1,
+  },
+  challengeSectionCount: {
+    fontSize: 14,
+    fontWeight: '500',
+    color: '#666',
+    marginRight: 8,
+  },
+  challengeSectionContent: {
+    marginLeft: 12,
+    marginBottom: 12,
+  },
+  emptyChallengeState: {
+    paddingVertical: 16,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+  },
+  emptyChallengeText: {
+    fontSize: 14,
+    color: '#999',
+    fontStyle: 'italic',
   },
   challengeCard: {
     backgroundColor: 'white',

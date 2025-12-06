@@ -8,6 +8,9 @@ export interface WorkoutRecord {
   value: number;
   timestamp: number;
   setNumber: number;
+  sessionId: string;
+  sessionStartTime?: number;
+  sessionEndTime?: number;
 }
 
 const SET_BREAK_DURATION_MS = 30000; // 30 seconds of inactivity = new set
@@ -49,31 +52,62 @@ class SupabaseWorkoutService {
       return null;
     }
 
+    // If there's an existing session that hasn't been ended, end it first
+    if (this.currentSession) {
+      console.log('[SupabaseWorkoutService] ⚠️ Found existing session, ending it before starting new one:', this.currentSession.id);
+      await this.endWorkoutSession();
+      // Double-check that session was cleared
+      if (this.currentSession) {
+        console.error('[SupabaseWorkoutService] ⚠️ Session was not cleared after endWorkoutSession! Force clearing...');
+        this.currentSession = null;
+      }
+    }
+
     try {
+      // Explicitly set started_at to ensure it's recorded
+      const startedAt = new Date().toISOString();
+      console.log('[SupabaseWorkoutService] Creating new session at:', startedAt);
+      
       const { data, error } = await supabase
         .from('workout_sessions')
         .insert({
           user_id: this.currentUserId,
+          started_at: startedAt,
         })
         .select()
         .single();
 
       if (error) throw error;
 
+      // Verify we got a new session ID
+      if (!data || !data.id) {
+        throw new Error('Failed to create session - no ID returned');
+      }
+
       this.currentSession = data;
-      console.log('[SupabaseWorkoutService] Started workout session:', data.id);
+      // Reset set tracking for new session
+      this.currentSetNumber = 1;
+      this.currentSetReps.clear();
+      this.lastActivityTime = 0;
+      
+      console.log('[SupabaseWorkoutService] ✅ Started NEW workout session - ID:', data.id, 'Started at:', data.started_at);
       return data;
     } catch (error) {
-      console.error('[SupabaseWorkoutService] Error starting session:', error);
+      console.error('[SupabaseWorkoutService] ❌ Error starting session:', error);
+      // Ensure session is null on error
+      this.currentSession = null;
       return null;
     }
   }
 
   async endWorkoutSession(): Promise<void> {
     if (!this.currentSession) {
-      console.error('[SupabaseWorkoutService] No active session to end');
+      console.log('[SupabaseWorkoutService] No active session to end (this is OK if session was already cleared)');
       return;
     }
+
+    const sessionId = this.currentSession.id; // Store ID before clearing
+    console.log('[SupabaseWorkoutService] Ending workout session:', sessionId);
 
     try {
       // Update session end time
@@ -82,20 +116,26 @@ class SupabaseWorkoutService {
         .update({
           completed_at: new Date().toISOString(),
         })
-        .eq('id', this.currentSession.id);
+        .eq('id', sessionId);
 
       if (error) throw error;
 
       // Calculate total reps per exercise for this session and update challenge progress
-      await this.updateChallengeProgressForSession(this.currentSession.id);
+      await this.updateChallengeProgressForSession(sessionId);
 
       // Check challenge completion after updating progress
       await this.checkChallengeCompletions();
 
-      console.log('[SupabaseWorkoutService] Ended workout session:', this.currentSession.id);
-      this.currentSession = null;
+      // Check and mark daily challenge completion
+      await this.checkAndMarkDailyChallengeCompletion();
+
+      console.log('[SupabaseWorkoutService] ✅ Successfully ended workout session:', sessionId);
     } catch (error) {
       console.error('[SupabaseWorkoutService] Error ending session:', error);
+    } finally {
+      // ALWAYS clear the session state, even if there was an error
+      this.currentSession = null;
+      console.log('[SupabaseWorkoutService] Cleared currentSession state');
     }
   }
 
@@ -347,25 +387,34 @@ class SupabaseWorkoutService {
     try {
       const now = timestamp;
 
-      // Check if we need a new set (30 seconds of inactivity or switching exercises)
+      // Check if we need a new set (30 seconds of inactivity since last rep)
+      // lastActivityTime tracks when the last REP was recorded, not just any pose detection
       if (this.lastActivityTime > 0 && now - this.lastActivityTime > SET_BREAK_DURATION_MS) {
         // New set - increment set number and reset current set reps
+        const timeSinceLastRep = Math.round((now - this.lastActivityTime) / 1000);
         this.currentSetNumber++;
         this.currentSetReps.clear();
-        console.log('[SupabaseWorkoutService] New set detected (30s break)');
+        console.log(`[SupabaseWorkoutService] 🔄 New set detected (${timeSinceLastRep}s break) - Set ${this.currentSetNumber}`);
       }
 
       // Start a session if not already started
+      // Note: This is a fallback - normally startWorkoutSession() should be called explicitly
+      // when the record button is pressed
       if (!this.currentSession) {
-        await this.startWorkoutSession();
-        this.currentSetNumber = 1;
-        this.currentSetReps.clear();
+        console.log('[SupabaseWorkoutService] ⚠️ No active session found in recordRep, creating one as fallback');
+        const newSession = await this.startWorkoutSession();
+        if (!newSession) {
+          console.error('[SupabaseWorkoutService] Failed to create session in fallback');
+          return false;
+        }
       }
 
-      if (!this.currentSession) {
-        console.error('[SupabaseWorkoutService] Failed to create session');
+      if (!this.currentSession || !this.currentSession.id) {
+        console.error('[SupabaseWorkoutService] ❌ No valid session available for recording');
         return false;
       }
+
+      console.log('[SupabaseWorkoutService] Recording rep to session:', this.currentSession.id);
 
       // Get or create exercise
       const exercise = await this.getOrCreateExercise(exerciseId, exerciseName);
@@ -379,25 +428,41 @@ class SupabaseWorkoutService {
       this.currentSetReps.set(exerciseId, currentSetTotal);
 
       // Record the increment as a workout set
+      const sessionId = this.currentSession.id;
+      console.log(`[SupabaseWorkoutService] 📝 Recording ${exerciseName} - ${value} reps to session: ${sessionId} (Set ${this.currentSetNumber})`);
+      
       const { data: workoutSet, error: setError } = await supabase
         .from('workout_sets')
         .insert({
-          session_id: this.currentSession.id,
+          session_id: sessionId,
           exercise_id: exercise.id,
           rep_count: value, // Store the increment
+          set_number: this.currentSetNumber, // Store the set number
         })
         .select()
         .single();
 
-      if (setError) throw setError;
+      if (setError) {
+        console.error(`[SupabaseWorkoutService] ❌ Error recording set to session ${sessionId}:`, setError);
+        throw setError;
+      }
 
-      console.log(`[SupabaseWorkoutService] ✅ Recorded: ${exerciseName} - ${value} (Set ${this.currentSetNumber})`);
+      console.log(`[SupabaseWorkoutService] ✅ Recorded: ${exerciseName} - ${value} reps (Set ${this.currentSetNumber}) to session ${sessionId}`);
 
       // Update user exercise stats
       await this.updateUserExerciseStats(exercise.id, value, currentSetTotal);
 
-      // Update last activity time
+      // Update last activity time - this tracks when the last REP was recorded
+      // This is used to detect 30-second breaks between sets
+      const previousActivityTime = this.lastActivityTime;
       this.lastActivityTime = now;
+      
+      if (previousActivityTime > 0) {
+        const timeSinceLastRep = Math.round((now - previousActivityTime) / 1000);
+        if (timeSinceLastRep > 30) {
+          console.log(`[SupabaseWorkoutService] ⏱️ Time since last rep: ${timeSinceLastRep}s`);
+        }
+      }
 
       return true;
     } catch (error) {
@@ -410,10 +475,21 @@ class SupabaseWorkoutService {
    * Reset current session (call when user starts a new workout)
    */
   resetSession(): void {
+    if (this.currentSession) {
+      console.log('[SupabaseWorkoutService] 🔄 Resetting session (clearing state) - old session ID:', this.currentSession.id);
+    }
     this.currentSession = null;
     this.currentSetNumber = 1;
     this.lastActivityTime = 0;
     this.currentSetReps.clear();
+    console.log('[SupabaseWorkoutService] ✅ Session state cleared');
+  }
+
+  /**
+   * Get current session ID for debugging
+   */
+  getCurrentSessionId(): string | null {
+    return this.currentSession?.id || null;
   }
 
   /**
@@ -574,6 +650,7 @@ class SupabaseWorkoutService {
           rep_count,
           recorded_at,
           session_id,
+          set_number,
           exercises:exercise_id (
             id,
             name,
@@ -582,7 +659,8 @@ class SupabaseWorkoutService {
           workout_sessions!inner (
             id,
             user_id,
-            started_at
+            started_at,
+            completed_at
           )
         `)
         .eq('workout_sessions.user_id', this.currentUserId)
@@ -592,29 +670,27 @@ class SupabaseWorkoutService {
 
       if (error) throw error;
 
-      // Group by session and exercise to determine set numbers
-      const sessionExerciseMap = new Map<string, Map<string, number>>();
-      
+      // Get unique sessions with their start/end times
+      const sessionMap = new Map<string, { startTime: number; endTime: number | null }>();
       (workoutSets || []).forEach((set: any) => {
-        const sessionId = set.session_id;
-        const exerciseSlug = set.exercises?.slug || 'unknown';
-        const key = `${sessionId}-${exerciseSlug}`;
-        
-        if (!sessionExerciseMap.has(key)) {
-          sessionExerciseMap.set(key, new Map());
+        const sessionId = set.workout_sessions.id;
+        if (!sessionMap.has(sessionId)) {
+          const startTime = new Date(set.workout_sessions.started_at).getTime();
+          const endTime = set.workout_sessions.completed_at 
+            ? new Date(set.workout_sessions.completed_at).getTime() 
+            : null;
+          sessionMap.set(sessionId, { startTime, endTime });
         }
-        
-        const setMap = sessionExerciseMap.get(key)!;
-        const setNumber = setMap.size + 1;
-        setMap.set(set.id, setNumber);
       });
 
       // Transform to WorkoutRecord format
+      // Use set_number from database if available, otherwise fall back to calculated set number
       const records: WorkoutRecord[] = (workoutSets || []).map((set: any) => {
         const exerciseSlug = set.exercises?.slug || 'unknown';
-        const key = `${set.session_id}-${exerciseSlug}`;
-        const setMap = sessionExerciseMap.get(key);
-        const setNumber = Array.from(setMap?.values() || []).indexOf(set.id) + 1 || 1;
+        // Use stored set_number if available, otherwise default to 1
+        const setNumber = set.set_number || 1;
+        
+        const sessionInfo = sessionMap.get(set.session_id);
 
         return {
           id: set.id,
@@ -623,6 +699,9 @@ class SupabaseWorkoutService {
           value: set.rep_count,
           timestamp: new Date(set.recorded_at).getTime(),
           setNumber: setNumber,
+          sessionId: set.session_id,
+          sessionStartTime: sessionInfo?.startTime,
+          sessionEndTime: sessionInfo?.endTime || undefined,
         };
       });
 
@@ -691,7 +770,7 @@ class SupabaseWorkoutService {
   }
 
   /**
-   * Get daily streak (consecutive days with any exercise recorded)
+   * Get daily streak (consecutive days with daily challenge completed)
    */
   async getDailyStreak(): Promise<number> {
     if (!this.currentUserId) {
@@ -699,46 +778,40 @@ class SupabaseWorkoutService {
     }
 
     try {
-      // Get all workout sessions for this user
-      const { data: sessions, error } = await supabase
-        .from('workout_sessions')
-        .select('started_at')
+      // Get all daily challenge completions for this user
+      const { data: completions, error } = await supabase
+        .from('daily_challenge_completions')
+        .select('completion_date')
         .eq('user_id', this.currentUserId)
-        .order('started_at', { ascending: false });
+        .order('completion_date', { ascending: false });
 
       if (error) throw error;
-      if (!sessions || sessions.length === 0) return 0;
+      if (!completions || completions.length === 0) return 0;
 
-      // Get unique dates
-      const workoutDates = Array.from(
-        new Set(
-          sessions.map(s => {
-            const date = new Date(s.started_at);
-            date.setHours(0, 0, 0, 0);
-            return date.toISOString().split('T')[0];
-          })
-        )
+      // Get unique dates (already unique due to UNIQUE constraint, but sort for safety)
+      const completionDates = Array.from(
+        new Set(completions.map(c => c.completion_date))
       ).sort().reverse();
 
-      if (workoutDates.length === 0) return 0;
+      if (completionDates.length === 0) return 0;
 
-      // Check if today has a workout
+      // Check if today has a completion
       const today = new Date().toISOString().split('T')[0];
-      const todayHasWorkout = workoutDates.includes(today);
+      const todayHasCompletion = completionDates.includes(today);
 
       // Start counting from today or yesterday
       let streak = 0;
       let currentDate = new Date();
       currentDate.setHours(0, 0, 0, 0);
 
-      if (!todayHasWorkout) {
+      if (!todayHasCompletion) {
         currentDate.setDate(currentDate.getDate() - 1);
       }
 
       // Count consecutive days backwards
       while (true) {
         const dateString = currentDate.toISOString().split('T')[0];
-        if (workoutDates.includes(dateString)) {
+        if (completionDates.includes(dateString)) {
           streak++;
           currentDate.setDate(currentDate.getDate() - 1);
         } else {
@@ -750,6 +823,38 @@ class SupabaseWorkoutService {
     } catch (error) {
       console.error('[SupabaseWorkoutService] Error calculating streak:', error);
       return 0;
+    }
+  }
+
+  /**
+   * Check if today's daily challenge is completed
+   */
+  async isTodayChallengeCompleted(): Promise<boolean> {
+    if (!this.currentUserId) {
+      return false;
+    }
+
+    try {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const todayString = today.toISOString().split('T')[0];
+
+      const { data: completion, error } = await supabase
+        .from('daily_challenge_completions')
+        .select('id')
+        .eq('user_id', this.currentUserId)
+        .eq('completion_date', todayString)
+        .maybeSingle();
+
+      if (error) {
+        console.error('[SupabaseWorkoutService] Error checking today completion:', error);
+        return false;
+      }
+
+      return completion !== null;
+    } catch (error) {
+      console.error('[SupabaseWorkoutService] Error checking today completion:', error);
+      return false;
     }
   }
 
@@ -868,6 +973,62 @@ class SupabaseWorkoutService {
       }
     } catch (error) {
       console.error('[SupabaseWorkoutService] Error checking challenge completions:', error);
+    }
+  }
+
+  /**
+   * Check if daily challenge is completed and mark it if so
+   * Returns true if the challenge was just completed (for splash screen trigger)
+   */
+  async checkAndMarkDailyChallengeCompletion(): Promise<boolean> {
+    if (!this.currentUserId) {
+      return false;
+    }
+
+    try {
+      const { dailyChallengeService } = await import('./DailyChallengeService');
+      await dailyChallengeService.initialize();
+
+      // Check if already completed today
+      const alreadyCompleted = await this.isTodayChallengeCompleted();
+      if (alreadyCompleted) {
+        console.log('[SupabaseWorkoutService] Daily challenge already completed today');
+        return false; // Already completed earlier
+      }
+
+      // Check actual completion status
+      const completionStatus = await dailyChallengeService.checkDailyChallengeCompletion();
+      console.log('[SupabaseWorkoutService] Daily challenge completion status:', completionStatus);
+      
+      if (completionStatus.completed) {
+        // Mark as completed
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const marked = await dailyChallengeService.markDailyChallengeCompleted(today);
+        
+        if (marked) {
+          console.log('[SupabaseWorkoutService] ✅ Daily challenge completed and marked!');
+          // Add a small delay to ensure database commit
+          await new Promise(resolve => setTimeout(resolve, 200));
+          return true; // Just completed now
+        } else {
+          console.log('[SupabaseWorkoutService] ⚠️ Failed to mark daily challenge as completed');
+        }
+      } else {
+        console.log('[SupabaseWorkoutService] Daily challenge not yet completed:', {
+          squatCompleted: completionStatus.squatCompleted,
+          pushupCompleted: completionStatus.pushupCompleted,
+          squatReps: completionStatus.squatReps,
+          pushupReps: completionStatus.pushupReps,
+          squatTarget: completionStatus.squatTarget,
+          pushupTarget: completionStatus.pushupTarget,
+        });
+      }
+
+      return false;
+    } catch (error) {
+      console.error('[SupabaseWorkoutService] Error checking daily challenge completion:', error);
+      return false;
     }
   }
 }

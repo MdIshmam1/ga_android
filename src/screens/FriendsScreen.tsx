@@ -170,20 +170,34 @@ const FriendsScreen: React.FC = () => {
     }
   };
 
+  // Filter friends and groups based on search query
   const filteredFriends = friends.filter(friend =>
-    friend.name.toLowerCase().includes(searchQuery.toLowerCase())
+    friend.name.toLowerCase().includes(searchQuery.toLowerCase().trim())
   );
 
-  const handleGroupCreated = (groupName: string, selectedFriendIds: string[]) => {
-    // Add group to local state (frontend only for now)
-    const newGroup: Group = {
-      id: `temp-${Date.now()}`, // Temporary ID until backend integration
-      name: groupName,
-      memberCount: selectedFriendIds.length + 1, // +1 for creator
-    };
-    
-    setGroups(prevGroups => [...prevGroups, newGroup]);
-    // Group created (frontend only - logging removed)
+  const filteredGroups = groups.filter(group =>
+    group.name.toLowerCase().includes(searchQuery.toLowerCase().trim())
+  );
+
+  // Show empty state message based on whether we're searching or not
+  const hasSearchQuery = searchQuery.trim().length > 0;
+  const hasNoResults = hasSearchQuery && filteredFriends.length === 0 && filteredGroups.length === 0;
+
+  const handleGroupCreated = async (groupName: string, selectedFriendIds: string[]) => {
+    try {
+      // Create group in database
+      const result = await socialService.createGroup(groupName, selectedFriendIds);
+      
+      if (result.success && result.groupId) {
+        // Reload groups from database to get the real data
+        await loadFriendsAndGroups();
+      } else {
+        Alert.alert('Error', result.error || 'Failed to create group');
+      }
+    } catch (error) {
+      console.error('[FriendsScreen] Error creating group:', error);
+      Alert.alert('Error', 'Failed to create group. Please try again.');
+    }
   };
 
   const loadActiveChallenges = async (friendsList: Friend[], groupsList: Group[]) => {
@@ -245,11 +259,22 @@ const FriendsScreen: React.FC = () => {
             <Ionicons name="search-outline" size={20} color={UI_COLORS.DARK} style={styles.searchIcon} />
             <TextInput
               style={styles.searchInput}
-              placeholder="Search friends..."
+              placeholder="Search friends and groups..."
               placeholderTextColor="#999"
               value={searchQuery}
               onChangeText={setSearchQuery}
+              autoCapitalize="none"
+              autoCorrect={false}
             />
+            {searchQuery.length > 0 && (
+              <TouchableOpacity
+                onPress={() => setSearchQuery('')}
+                style={styles.clearButton}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="close-circle" size={20} color="#999" />
+              </TouchableOpacity>
+            )}
           </View>
 
           {/* Action Buttons */}
@@ -336,16 +361,25 @@ const FriendsScreen: React.FC = () => {
               )}
 
               {/* Groups List - Shown at the top */}
-              <View style={styles.section}>
-                <Text style={styles.sectionTitle}>Groups ({groups.length})</Text>
-                {groups.length === 0 ? (
-                  <View style={styles.emptyStateContainer}>
-                    <Ionicons name="people-outline" size={48} color={UI_COLORS.DARK} style={styles.emptyIcon} />
-                    <Text style={styles.emptyStateText}>No groups yet</Text>
-                    <Text style={styles.emptyStateSubtext}>Create a group to challenge friends together</Text>
-                  </View>
-                ) : (
-                  groups.map((group) => (
+              {(!hasSearchQuery || filteredGroups.length > 0) && (
+                <View style={styles.section}>
+                  <Text style={styles.sectionTitle}>
+                    Groups ({hasSearchQuery ? filteredGroups.length : groups.length})
+                  </Text>
+                  {filteredGroups.length === 0 && hasSearchQuery ? (
+                    <View style={styles.emptyStateContainer}>
+                      <Ionicons name="search-outline" size={48} color={UI_COLORS.DARK} style={styles.emptyIcon} />
+                      <Text style={styles.emptyStateText}>No groups found</Text>
+                      <Text style={styles.emptyStateSubtext}>Try a different search term</Text>
+                    </View>
+                  ) : filteredGroups.length === 0 && !hasSearchQuery ? (
+                    <View style={styles.emptyStateContainer}>
+                      <Ionicons name="people-outline" size={48} color={UI_COLORS.DARK} style={styles.emptyIcon} />
+                      <Text style={styles.emptyStateText}>No groups yet</Text>
+                      <Text style={styles.emptyStateSubtext}>Create a group to challenge friends together</Text>
+                    </View>
+                  ) : (
+                    filteredGroups.map((group) => (
                     <View key={group.id} style={styles.groupCard}>
                       <View style={styles.groupInfo}>
                         <View style={styles.groupAvatar}>
@@ -365,18 +399,35 @@ const FriendsScreen: React.FC = () => {
                         </TouchableOpacity>
                       </View>
                     </View>
-                  ))
-                )}
-              </View>
+                    ))
+                  )}
+                </View>
+              )}
 
               {/* Friends List */}
               <View style={styles.section}>
-                <Text style={styles.sectionTitle}>Friends ({filteredFriends.length})</Text>
-                {filteredFriends.length === 0 ? (
+                <Text style={styles.sectionTitle}>
+                  Friends ({hasSearchQuery ? filteredFriends.length : friends.length})
+                </Text>
+                {hasNoResults ? (
+                  <View style={styles.emptyStateContainer}>
+                    <Ionicons name="search-outline" size={48} color={UI_COLORS.DARK} style={styles.emptyIcon} />
+                    <Text style={styles.emptyStateText}>No results found</Text>
+                    <Text style={styles.emptyStateSubtext}>
+                      No friends or groups match "{searchQuery}"
+                    </Text>
+                  </View>
+                ) : filteredFriends.length === 0 && !hasSearchQuery ? (
                   <View style={styles.emptyStateContainer}>
                     <Ionicons name="person-outline" size={48} color={UI_COLORS.DARK} style={styles.emptyIcon} />
                     <Text style={styles.emptyStateText}>No friends yet</Text>
                     <Text style={styles.emptyStateSubtext}>Add friends to start challenging each other</Text>
+                  </View>
+                ) : filteredFriends.length === 0 && hasSearchQuery ? (
+                  <View style={styles.emptyStateContainer}>
+                    <Ionicons name="search-outline" size={48} color={UI_COLORS.DARK} style={styles.emptyIcon} />
+                    <Text style={styles.emptyStateText}>No friends found</Text>
+                    <Text style={styles.emptyStateSubtext}>Try a different search term</Text>
                   </View>
                 ) : (
                   filteredFriends.map((friend) => (
@@ -523,6 +574,10 @@ const styles = StyleSheet.create({
     height: 44,
     fontSize: 16,
     color: UI_COLORS.DARK,
+  },
+  clearButton: {
+    padding: 4,
+    marginLeft: 8,
   },
   actionButtons: {
     flexDirection: 'row',

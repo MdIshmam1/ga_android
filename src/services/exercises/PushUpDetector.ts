@@ -3,779 +3,445 @@ import { BaseExerciseDetector, ExerciseDetectionResult, ExercisePhase } from './
 import { isLandmarkVisible } from '../../utils/poseUtils';
 
 /**
- * Push-up specific thresholds based on vertical position tracking
+ * Push-Up detection using Y-coordinate tracking:
+ * 
+ * Setup: Side view camera (phone on ground against wall)
+ * 
+ * Primary Signal:
+ * - Track dominant SHOULDER Y position (whichever has higher visibility)
+ * - DOWN: Shoulder Y drops BELOW elbow Y (± tolerance)
+ * - UP: Shoulder Y rises back toward baseline
+ * 
+ * Calibration:
+ * - Silently capture "up" position when landmarks are stable
+ * - Uses first N frames to establish baseline shoulder Y
+ * 
+ * Soft Validation:
+ * - Wrists and ankles should be roughly aligned on X-axis (20% tolerance)
+ * - This confirms user is in push-up position (plank)
+ * - Does NOT block reps - just helps confirm push-up posture
+ * 
+ * Rep = UP -> DOWN -> UP
+ * 
+ * No stance detection, no skeleton color changes, no angle calculations.
  */
-const PUSHUP_THRESHOLDS = {
-  // Vertical position thresholds (Y coordinates - higher Y = lower on screen)
-  // Baseline establishment
-  BASELINE_STABILITY_FRAMES: 10, // Need 10 stable frames before establishing baseline
-  
-  // Anchor stability (hands and feet should stay still)
-  ANCHOR_MOVEMENT_MAX: 0.003, // Hands/feet can move max 0.3% of screen during movement
-  
-  // UP position (arms extended, body high)
-  UP_SHOULDER_WRIST_DISTANCE_MIN: 0.12, // Shoulders must be at least 12% of screen height above wrists when up
-  
-  // Descending detection
-  DESCENDING_BODY_DROP: 0.01, // Body points must drop at least 1% of screen height to start descending
-  DESCENDING_ANCHOR_MOVEMENT_MAX: 0.003, // Anchors can move max 0.3% during descending
-  
-  // DOWN position (body at lowest point)
-  DOWN_SHOULDER_WRIST_DISTANCE_MAX: 0.03, // Shoulders must be within 3% of screen height from wrists to be at down
-  DOWN_HOLD_TIME_MS: 100, // Must hold down for at least 100ms
-  
-  // Ascending detection
-  ASCENDING_BODY_RISE: 0.01, // Body points must rise at least 1% of screen height to ascend
-  ASCENDING_ANCHOR_MOVEMENT_MAX: 0.003, // Anchors can move max 0.3% during ascending
-  
-  // Rep complete (back to UP position)
-  REP_COMPLETE_SHOULDER_WRIST_DISTANCE_MIN: 0.10, // Shoulders must be at least 10% above wrists to complete rep
-  REP_COMPLETE_POSITION_TOLERANCE: 0.02, // Allow 2% tolerance for returning to UP position
-  
-  // Body alignment (shoulders, hips, knees should be relatively in line)
-  BODY_ALIGNMENT_TOLERANCE: 0.05, // Body points should be within 5% of screen height from each other
-  
-  // Movement tracking
-  MOVEMENT_THRESHOLD: 0.005, // Minimum movement (0.5% of screen) to register as motion
-  
-  // Rep validation
-  MIN_REP_DURATION_MS: 800, // Minimum time for a valid rep
-  MAX_REP_DURATION_MS: 10000, // Maximum time for a valid rep
-  
-  // Confidence thresholds
-  MIN_CONFIDENCE_FOR_DETECTION: 0.7,
-};
 
-/**
- * Push-up state machine states
- */
 enum PushUpState {
-  REST = 'REST',
   UP = 'UP',
-  DESCENDING = 'DESCENDING',
   DOWN = 'DOWN',
-  ASCENDING = 'ASCENDING',
-  REP_COMPLETE = 'REP_COMPLETE',
 }
 
-/**
- * Baseline vertical positions
- */
-interface BaselinePositions {
-  wristY: number; // Average of left/right wrists (anchors)
-  ankleY: number; // Average of left/right ankles (anchors)
-  shoulderY: number; // Average of left/right shoulders (body)
-  hipY: number; // Average of left/right hips (body)
-  kneeY: number; // Average of left/right knees (body)
-  shoulderWristDistance: number; // Vertical distance between shoulders and wrists
+enum CalibrationStatus {
+  CALIBRATING = 'CALIBRATING',
+  READY = 'READY',
 }
 
-/**
- * Push-up exercise detector using vertical position tracking
- */
 export class PushUpDetector extends BaseExerciseDetector {
-  // State machine
-  private currentState: PushUpState = PushUpState.REST;
-  private previousState: PushUpState = PushUpState.REST;
-  
-  // Baseline tracking
-  private baseline: BaselinePositions | null = null;
-  private baselineEstablished: boolean = false;
-  private baselineCandidateHistory: Array<{
-    wristY: number;
-    ankleY: number;
-    shoulderY: number;
-    hipY: number;
-    kneeY: number;
-    shoulderWristDistance: number;
-  }> = [];
-  
-  // Previous positions for movement detection
-  private previousWristY: number | null = null;
-  private previousAnkleY: number | null = null;
-  private previousShoulderY: number | null = null;
-  private previousHipY: number | null = null;
-  private previousKneeY: number | null = null;
-  
-  // State tracking
-  private downStateStartTime: number = 0;
-  private repStartTime: number = 0;
+  private state: PushUpState = PushUpState.UP;
   private repCount: number = 0;
   
-  // History for smoothing
-  private wristYHistory: number[] = [];
-  private ankleYHistory: number[] = [];
-  private shoulderYHistory: number[] = [];
-  private hipYHistory: number[] = [];
-  private kneeYHistory: number[] = [];
-  private shoulderWristDistanceHistory: number[] = [];
-  private readonly historySize = 5;
+  // Dynamic baseline calibration
+  private upPositionBaseline: number | null = null; // Shoulder Y in "up" position
+  private calibrationYValues: number[] = [];
+  private readonly CALIBRATION_FRAMES_NEEDED = 8; // Fast capture (~0.25 seconds)
+  
+  // Threshold tolerance for DOWN detection
+  // Shoulder must drop BELOW elbow Y by this margin (normalized)
+  private readonly DOWN_TOLERANCE = 0.02; // Small buffer below elbow
+  
+  // UP threshold - percentage of baseline to return to
+  // Higher = stricter (must return closer to starting position)
+  private readonly UP_RATIO = 0.85; // Must return to 85% of baseline distance from elbow
+  
+  // X-axis alignment tolerance for soft validation (20%)
+  private readonly X_ALIGNMENT_TOLERANCE = 0.20;
+  
+  // Simple smoothing (last 3 frames)
+  private yHistory: number[] = [];
+  private readonly SMOOTHING_SIZE = 3;
+  
+  // Calibration status tracking
+  private calibrationStatus: CalibrationStatus = CalibrationStatus.CALIBRATING;
+  
+  // Range of motion tracking (for validating real push-up movement)
+  private minShoulderY: number | null = null;
+  private maxShoulderY: number | null = null;
+  
+  // Anti-spam safeguards
+  private lastRepTime: number = 0;
+  private downStateStartTime: number = 0;
+  private readonly MIN_REP_INTERVAL_MS = 400; // Max ~2.5 reps/second (allows fast push-ups)
+  private readonly MIN_DOWN_DURATION_MS = 150; // Must stay down for at least 150ms
+  private readonly MIN_CONFIDENCE_FOR_REP = 0.6; // Minimum landmark confidence to count rep
+  private readonly MIN_RANGE_OF_MOTION = 0.02; // Minimum 2% screen height movement
 
-  detect(landmarks: Landmark[]): ExerciseDetectionResult {
-    // Check if required landmarks are visible
-    if (!this.areRequiredLandmarksVisible(landmarks)) {
-      this.resetState();
-      return {
-        detected: false,
-        confidence: 0,
-        phase: 'rest',
-      };
+  /**
+   * Get the dominant shoulder (higher visibility/confidence)
+   * Returns the shoulder landmark and which side it is
+   */
+  private getDominantShoulder(landmarks: Landmark[]): { shoulder: Landmark; elbow: Landmark; side: 'left' | 'right' } | null {
+    const leftShoulder = landmarks[PoseLandmarkType.LEFT_SHOULDER];
+    const rightShoulder = landmarks[PoseLandmarkType.RIGHT_SHOULDER];
+    const leftElbow = landmarks[PoseLandmarkType.LEFT_ELBOW];
+    const rightElbow = landmarks[PoseLandmarkType.RIGHT_ELBOW];
+    
+    const leftVisible = isLandmarkVisible(leftShoulder) && isLandmarkVisible(leftElbow);
+    const rightVisible = isLandmarkVisible(rightShoulder) && isLandmarkVisible(rightElbow);
+    
+    if (!leftVisible && !rightVisible) {
+      return null;
     }
+    
+    // Use the shoulder with higher visibility
+    const leftConfidence = (leftShoulder?.visibility ?? 0) + (leftElbow?.visibility ?? 0);
+    const rightConfidence = (rightShoulder?.visibility ?? 0) + (rightElbow?.visibility ?? 0);
+    
+    if (leftConfidence >= rightConfidence && leftVisible) {
+      return { shoulder: leftShoulder, elbow: leftElbow, side: 'left' };
+    } else if (rightVisible) {
+      return { shoulder: rightShoulder, elbow: rightElbow, side: 'right' };
+    }
+    
+    return null;
+  }
 
-    // Get key landmarks
+  /**
+   * Soft validation: Check if wrists and ankles are roughly aligned on X-axis
+   * This indicates user is in a plank/push-up position
+   * 
+   * Returns true if aligned within tolerance, but does NOT block rep counting
+   */
+  private checkPushUpPosition(landmarks: Landmark[]): { isAligned: boolean; alignmentRatio: number } {
     const leftWrist = landmarks[PoseLandmarkType.LEFT_WRIST];
     const rightWrist = landmarks[PoseLandmarkType.RIGHT_WRIST];
     const leftAnkle = landmarks[PoseLandmarkType.LEFT_ANKLE];
     const rightAnkle = landmarks[PoseLandmarkType.RIGHT_ANKLE];
-    const leftShoulder = landmarks[PoseLandmarkType.LEFT_SHOULDER];
-    const rightShoulder = landmarks[PoseLandmarkType.RIGHT_SHOULDER];
-    const leftHip = landmarks[PoseLandmarkType.LEFT_HIP];
-    const rightHip = landmarks[PoseLandmarkType.RIGHT_HIP];
-    const leftKnee = landmarks[PoseLandmarkType.LEFT_KNEE];
-    const rightKnee = landmarks[PoseLandmarkType.RIGHT_KNEE];
+    
+    // Check visibility
+    const wristVisible = isLandmarkVisible(leftWrist) || isLandmarkVisible(rightWrist);
+    const ankleVisible = isLandmarkVisible(leftAnkle) || isLandmarkVisible(rightAnkle);
+    
+    if (!wristVisible || !ankleVisible) {
+      return { isAligned: false, alignmentRatio: 0 };
+    }
+    
+    // Get average X positions
+    let wristX = 0;
+    let wristCount = 0;
+    if (isLandmarkVisible(leftWrist)) {
+      wristX += leftWrist.x;
+      wristCount++;
+    }
+    if (isLandmarkVisible(rightWrist)) {
+      wristX += rightWrist.x;
+      wristCount++;
+    }
+    wristX = wristX / wristCount;
+    
+    let ankleX = 0;
+    let ankleCount = 0;
+    if (isLandmarkVisible(leftAnkle)) {
+      ankleX += leftAnkle.x;
+      ankleCount++;
+    }
+    if (isLandmarkVisible(rightAnkle)) {
+      ankleX += rightAnkle.x;
+      ankleCount++;
+    }
+    ankleX = ankleX / ankleCount;
+    
+    // Calculate the X difference
+    const xDifference = Math.abs(wristX - ankleX);
+    
+    // Body length approximation (for normalization)
+    // Use wrist to ankle distance as reference
+    const bodyLength = Math.abs(wristX - ankleX) + 0.3; // Add buffer to avoid division issues
+    
+    // Alignment ratio: 0 = perfectly aligned, higher = more misaligned
+    const alignmentRatio = xDifference / bodyLength;
+    
+    // Check if within tolerance
+    const isAligned = alignmentRatio <= this.X_ALIGNMENT_TOLERANCE;
+    
+    return { isAligned, alignmentRatio };
+  }
 
-    // Validate all landmarks exist
-    if (
-      !leftWrist || !rightWrist ||
-      !leftAnkle || !rightAnkle ||
-      !leftShoulder || !rightShoulder ||
-      !leftHip || !rightHip ||
-      !leftKnee || !rightKnee
-    ) {
-      this.resetState();
+  detect(landmarks: Landmark[]): ExerciseDetectionResult {
+    // Check if required landmarks are visible
+    if (!this.areRequiredLandmarksVisible(landmarks)) {
       return {
         detected: false,
         confidence: 0,
         phase: 'rest',
+        metadata: {
+          calibrationStatus: this.calibrationStatus,
+        },
       };
     }
 
-    // Calculate average Y positions (higher Y = lower on screen)
-    const wristY = (leftWrist.y + rightWrist.y) / 2; // Anchors
-    const ankleY = (leftAnkle.y + rightAnkle.y) / 2; // Anchors
-    const shoulderY = (leftShoulder.y + rightShoulder.y) / 2; // Body
-    const hipY = (leftHip.y + rightHip.y) / 2; // Body
-    const kneeY = (leftKnee.y + rightKnee.y) / 2; // Body
+    // Get dominant shoulder and corresponding elbow
+    const dominantArm = this.getDominantShoulder(landmarks);
     
-    // Calculate vertical distance between shoulders and wrists
-    const shoulderWristDistance = Math.abs(shoulderY - wristY);
+    if (!dominantArm) {
+      return {
+        detected: false,
+        confidence: 0,
+        phase: 'rest',
+        metadata: {
+          calibrationStatus: this.calibrationStatus,
+          error: 'Cannot detect shoulder/elbow',
+        },
+      };
+    }
 
-    // Smooth positions
-    this.wristYHistory.push(wristY);
-    this.ankleYHistory.push(ankleY);
-    this.shoulderYHistory.push(shoulderY);
-    this.hipYHistory.push(hipY);
-    this.kneeYHistory.push(kneeY);
-    this.shoulderWristDistanceHistory.push(shoulderWristDistance);
+    const { shoulder, elbow, side } = dominantArm;
     
-    if (this.wristYHistory.length > this.historySize) {
-      this.wristYHistory.shift();
+    // Get Y positions (remember: Y increases downward in most coordinate systems)
+    const shoulderY = shoulder.y;
+    const elbowY = elbow.y;
+    
+    // Soft validation - check push-up position (doesn't block reps)
+    const positionCheck = this.checkPushUpPosition(landmarks);
+    
+    // Smooth the shoulder Y
+    this.yHistory.push(shoulderY);
+    if (this.yHistory.length > this.SMOOTHING_SIZE) {
+      this.yHistory.shift();
     }
-    if (this.ankleYHistory.length > this.historySize) {
-      this.ankleYHistory.shift();
-    }
-    if (this.shoulderYHistory.length > this.historySize) {
-      this.shoulderYHistory.shift();
-    }
-    if (this.hipYHistory.length > this.historySize) {
-      this.hipYHistory.shift();
-    }
-    if (this.kneeYHistory.length > this.historySize) {
-      this.kneeYHistory.shift();
-    }
-    if (this.shoulderWristDistanceHistory.length > this.historySize) {
-      this.shoulderWristDistanceHistory.shift();
-    }
+    const smoothedShoulderY = this.yHistory.reduce((a, b) => a + b, 0) / this.yHistory.length;
 
-    const smoothedWristY = this.wristYHistory.reduce((a, b) => a + b, 0) / this.wristYHistory.length;
-    const smoothedAnkleY = this.ankleYHistory.reduce((a, b) => a + b, 0) / this.ankleYHistory.length;
-    const smoothedShoulderY = this.shoulderYHistory.reduce((a, b) => a + b, 0) / this.shoulderYHistory.length;
-    const smoothedHipY = this.hipYHistory.reduce((a, b) => a + b, 0) / this.hipYHistory.length;
-    const smoothedKneeY = this.kneeYHistory.reduce((a, b) => a + b, 0) / this.kneeYHistory.length;
-    const smoothedShoulderWristDistance = this.shoulderWristDistanceHistory.reduce((a, b) => a + b, 0) / this.shoulderWristDistanceHistory.length;
-
-    // Calculate confidence
-    const confidence = this.calculateConfidence(
-      landmarks,
-      smoothedShoulderWristDistance,
-      smoothedWristY,
-      smoothedAnkleY,
-      smoothedShoulderY,
-      smoothedHipY,
-      smoothedKneeY
-    );
-
-    // Establish baseline with stability check
-    if (!this.baselineEstablished) {
-      // Check if in UP position (shoulders far above wrists)
-      const isUp = smoothedShoulderWristDistance >= PUSHUP_THRESHOLDS.UP_SHOULDER_WRIST_DISTANCE_MIN;
+    // ========== CALIBRATION ==========
+    if (this.upPositionBaseline === null) {
+      this.calibrationStatus = CalibrationStatus.CALIBRATING;
       
-      // Check if anchors are stable (hands and feet not moving)
-      const wristMovement = this.previousWristY !== null 
-        ? Math.abs(wristY - this.previousWristY) 
-        : 0;
-      const ankleMovement = this.previousAnkleY !== null 
-        ? Math.abs(ankleY - this.previousAnkleY) 
-        : 0;
+      // Collect calibration samples
+      this.calibrationYValues.push(smoothedShoulderY);
       
-      if (isUp && wristMovement <= PUSHUP_THRESHOLDS.ANCHOR_MOVEMENT_MAX && ankleMovement <= PUSHUP_THRESHOLDS.ANCHOR_MOVEMENT_MAX) {
-        // Add to candidate history
-        this.baselineCandidateHistory.push({
-          wristY: smoothedWristY,
-          ankleY: smoothedAnkleY,
-          shoulderY: smoothedShoulderY,
-          hipY: smoothedHipY,
-          kneeY: smoothedKneeY,
-          shoulderWristDistance: smoothedShoulderWristDistance,
-        });
-        
-        // Keep only recent candidates
-        if (this.baselineCandidateHistory.length > PUSHUP_THRESHOLDS.BASELINE_STABILITY_FRAMES) {
-          this.baselineCandidateHistory.shift();
-        }
-        
-        // If we have enough stable frames, establish baseline
-        if (this.baselineCandidateHistory.length >= PUSHUP_THRESHOLDS.BASELINE_STABILITY_FRAMES) {
-          // Check if all candidates are similar (stable)
-          const wristVariance = this.calculateVariance(this.baselineCandidateHistory.map(c => c.wristY));
-          const ankleVariance = this.calculateVariance(this.baselineCandidateHistory.map(c => c.ankleY));
-          const shoulderVariance = this.calculateVariance(this.baselineCandidateHistory.map(c => c.shoulderY));
-          const distanceVariance = this.calculateVariance(this.baselineCandidateHistory.map(c => c.shoulderWristDistance));
-          
-          // If variance is low (stable), establish baseline
-          if (wristVariance < 0.001 && ankleVariance < 0.001 && shoulderVariance < 0.001 && distanceVariance < 0.0001) {
-            // Use average of stable frames
-            const avgWristY = this.baselineCandidateHistory.reduce((sum, c) => sum + c.wristY, 0) / this.baselineCandidateHistory.length;
-            const avgAnkleY = this.baselineCandidateHistory.reduce((sum, c) => sum + c.ankleY, 0) / this.baselineCandidateHistory.length;
-            const avgShoulderY = this.baselineCandidateHistory.reduce((sum, c) => sum + c.shoulderY, 0) / this.baselineCandidateHistory.length;
-            const avgHipY = this.baselineCandidateHistory.reduce((sum, c) => sum + c.hipY, 0) / this.baselineCandidateHistory.length;
-            const avgKneeY = this.baselineCandidateHistory.reduce((sum, c) => sum + c.kneeY, 0) / this.baselineCandidateHistory.length;
-            const avgDistance = this.baselineCandidateHistory.reduce((sum, c) => sum + c.shoulderWristDistance, 0) / this.baselineCandidateHistory.length;
-            
-            this.baseline = {
-              wristY: avgWristY,
-              ankleY: avgAnkleY,
-              shoulderY: avgShoulderY,
-              hipY: avgHipY,
-              kneeY: avgKneeY,
-              shoulderWristDistance: avgDistance,
-            };
-            this.baselineEstablished = true;
-            this.baselineCandidateHistory = [];
-            console.log(`[PushUpDetector] ✅ Baseline established: Shoulder-Wrist distance=${avgDistance.toFixed(3)} (stable over ${PUSHUP_THRESHOLDS.BASELINE_STABILITY_FRAMES} frames)`);
-          }
-        }
+      if (this.calibrationYValues.length >= this.CALIBRATION_FRAMES_NEEDED) {
+        // Use the MINIMUM Y value as baseline (highest position = smallest Y in screen coords)
+        this.upPositionBaseline = Math.min(...this.calibrationYValues);
+        this.calibrationStatus = CalibrationStatus.READY;
+        console.log(`[PushUpDetector] ✅ Calibration complete! Up position baseline: ${this.upPositionBaseline.toFixed(3)}`);
+        console.log(`[PushUpDetector] Dominant side: ${side}, Elbow Y: ${elbowY.toFixed(3)}`);
       } else {
-        // Reset candidate history if not in UP position or anchors moving
-        this.baselineCandidateHistory = [];
+        // Still calibrating
+        console.log(`[PushUpDetector] Calibrating... (${this.calibrationYValues.length}/${this.CALIBRATION_FRAMES_NEEDED}) shoulderY: ${smoothedShoulderY.toFixed(3)}`);
+        return {
+          detected: true,
+          confidence: 0.5,
+          phase: 'rest',
+          metadata: {
+            calibrationStatus: CalibrationStatus.CALIBRATING,
+            calibrationProgress: this.calibrationYValues.length / this.CALIBRATION_FRAMES_NEEDED,
+            isAligned: positionCheck.isAligned,
+            alignmentRatio: positionCheck.alignmentRatio,
+          },
+        };
       }
     }
 
-    // Process state machine
-    const phase = this.processStateMachine(
-      smoothedWristY,
-      smoothedAnkleY,
-      smoothedShoulderY,
-      smoothedHipY,
-      smoothedKneeY,
-      smoothedShoulderWristDistance
-    );
+    // ========== PUSH-UP DETECTION ==========
+    // 
+    // NEW APPROACH: Use real-time shoulder-to-elbow comparison
+    // This is more robust than baseline-dependent thresholds which can get corrupted
+    //
+    // In screen coordinates (Y increases downward):
+    // - Shoulder ABOVE elbow = shoulderY < elbowY (arms extended, UP position)
+    // - Shoulder BELOW elbow = shoulderY > elbowY (chest near ground, DOWN position)
+    //
+    // We also track the vertical range of motion to ensure real push-up movement
+    
+    // Track min/max shoulder Y to detect sufficient range of motion
+    if (this.minShoulderY === null || smoothedShoulderY < this.minShoulderY) {
+      this.minShoulderY = smoothedShoulderY;
+    }
+    if (this.maxShoulderY === null || smoothedShoulderY > this.maxShoulderY) {
+      this.maxShoulderY = smoothedShoulderY;
+    }
+    
+    // Calculate range of motion (for debugging)
+    const rangeOfMotion = (this.maxShoulderY ?? 0) - (this.minShoulderY ?? 0);
+    
+    // Thresholds based on shoulder-elbow relationship
+    // DOWN: Shoulder drops to elbow level or below
+    const downThreshold = elbowY - 0.01; // Shoulder at or just above elbow level counts as down
+    // UP: Shoulder rises well above elbow
+    const upThreshold = elbowY - 0.04; // Shoulder must be at least 4% above elbow
+    
+    // Get current time for timing checks
+    const now = Date.now();
+    
+    // Calculate confidence for this frame
+    const confidence = this.calculateConfidence(landmarks);
 
-    // Update previous positions
-    this.previousWristY = smoothedWristY;
-    this.previousAnkleY = smoothedAnkleY;
-    this.previousShoulderY = smoothedShoulderY;
-    this.previousHipY = smoothedHipY;
-    this.previousKneeY = smoothedKneeY;
-
-    // Debug logging (every 10 frames)
-    if (this.phaseHistory.length % 10 === 0 && confidence >= PUSHUP_THRESHOLDS.MIN_CONFIDENCE_FOR_DETECTION) {
-      const baselineStr = this.baselineEstablished 
-        ? `(baseline distance: ${this.baseline?.shoulderWristDistance.toFixed(3)})` 
-        : '(no baseline)';
-      console.log(`[PushUpDetector] State: ${this.currentState} | Shoulder-Wrist distance: ${smoothedShoulderWristDistance.toFixed(3)} ${baselineStr} | Reps: ${this.repCount}`);
+    // Debug logging (less frequent to reduce spam)
+    if (Math.random() < 0.1) { // Log 10% of frames
+      console.log(`[PushUpDetector] shoulderY: ${smoothedShoulderY.toFixed(3)}, elbowY: ${elbowY.toFixed(3)}, DOWN: >${downThreshold.toFixed(3)}, UP: <${upThreshold.toFixed(3)}, range: ${rangeOfMotion.toFixed(3)}, state: ${this.state}, conf: ${confidence.toFixed(2)}, side: ${side}`);
     }
 
+    // State machine with anti-spam safeguards
+    // DOWN: Shoulder drops close to or below elbow level
+    if (this.state === PushUpState.UP && smoothedShoulderY > downThreshold) {
+      this.state = PushUpState.DOWN;
+      this.downStateStartTime = now; // Track when we entered DOWN state
+      console.log(`[PushUpDetector] ⬇️ DOWN (shoulderY: ${smoothedShoulderY.toFixed(3)} > threshold: ${downThreshold.toFixed(3)})`);
+    }
+    
+    // UP: Shoulder rises above elbow with good clearance
+    // Apply multiple safeguards before counting a rep
+    if (this.state === PushUpState.DOWN && smoothedShoulderY < upThreshold) {
+      const timeSinceLastRep = now - this.lastRepTime;
+      const timeInDownState = now - this.downStateStartTime;
+      
+      // Check all safeguards
+      const hasMinRepInterval = timeSinceLastRep >= this.MIN_REP_INTERVAL_MS;
+      const hasMinDownDuration = timeInDownState >= this.MIN_DOWN_DURATION_MS;
+      const hasMinConfidence = confidence >= this.MIN_CONFIDENCE_FOR_REP;
+      const hasMinRange = rangeOfMotion >= this.MIN_RANGE_OF_MOTION;
+      
+      if (hasMinRepInterval && hasMinDownDuration && hasMinConfidence && hasMinRange) {
+        this.state = PushUpState.UP;
+        this.repCount++;
+        this.lastRepTime = now;
+        // Reset range tracking for next rep
+        this.minShoulderY = smoothedShoulderY;
+        this.maxShoulderY = smoothedShoulderY;
+        console.log(`[PushUpDetector] ✅ REP ${this.repCount} (shoulderY: ${smoothedShoulderY.toFixed(3)} < threshold: ${upThreshold.toFixed(3)}, downTime: ${timeInDownState}ms)`);
+      } else {
+        // Log why rep was rejected (occasionally)
+        if (Math.random() < 0.2) {
+          const reasons = [];
+          if (!hasMinRepInterval) reasons.push(`repInterval:${timeSinceLastRep}ms<${this.MIN_REP_INTERVAL_MS}ms`);
+          if (!hasMinDownDuration) reasons.push(`downTime:${timeInDownState}ms<${this.MIN_DOWN_DURATION_MS}ms`);
+          if (!hasMinConfidence) reasons.push(`conf:${confidence.toFixed(2)}<${this.MIN_CONFIDENCE_FOR_REP}`);
+          if (!hasMinRange) reasons.push(`range:${rangeOfMotion.toFixed(3)}<${this.MIN_RANGE_OF_MOTION}`);
+          console.log(`[PushUpDetector] ⚠️ Rep rejected: ${reasons.join(', ')}`);
+        }
+        // Still transition to UP state to prevent getting stuck
+        this.state = PushUpState.UP;
+      }
+    }
+
+    // Use already-calculated confidence for return value
     return {
-      detected: confidence >= PUSHUP_THRESHOLDS.MIN_CONFIDENCE_FOR_DETECTION,
+      detected: confidence >= 0.6,
       confidence,
-      phase: phase,
+      phase: this.state === PushUpState.UP ? 'up' : 'down',
       metadata: {
-        state: this.currentState,
-        shoulderWristDistance: smoothedShoulderWristDistance,
+        calibrationStatus: CalibrationStatus.READY,
+        state: this.state,
+        shoulderY: smoothedShoulderY,
+        elbowY,
+        upPositionBaseline: this.upPositionBaseline,
+        downThreshold,
+        upThreshold,
+        dominantSide: side,
         repCount: this.repCount,
+        isAligned: positionCheck.isAligned,
+        alignmentRatio: positionCheck.alignmentRatio,
       },
     };
   }
 
-  /**
-   * Process the state machine based on vertical positions
-   */
-  private processStateMachine(
-    wristY: number,
-    ankleY: number,
-    shoulderY: number,
-    hipY: number,
-    kneeY: number,
-    shoulderWristDistance: number
-  ): ExercisePhase {
-    this.previousState = this.currentState;
-
-    switch (this.currentState) {
-      case PushUpState.REST:
-        return this.handleRestState(shoulderWristDistance);
-      
-      case PushUpState.UP:
-        return this.handleUpState(wristY, ankleY, shoulderY, hipY, kneeY, shoulderWristDistance);
-      
-      case PushUpState.DESCENDING:
-        return this.handleDescendingState(wristY, ankleY, shoulderY, hipY, kneeY, shoulderWristDistance);
-      
-      case PushUpState.DOWN:
-        return this.handleDownState(wristY, ankleY, shoulderY, hipY, kneeY, shoulderWristDistance);
-      
-      case PushUpState.ASCENDING:
-        return this.handleAscendingState(wristY, ankleY, shoulderY, hipY, kneeY, shoulderWristDistance);
-      
-      case PushUpState.REP_COMPLETE:
-        return this.handleRepCompleteState(shoulderWristDistance);
-      
-      default:
-        this.currentState = PushUpState.REST;
-        return 'rest';
-    }
-  }
-
-  /**
-   * State 0: REST - Waiting for starting position
-   */
-  private handleRestState(shoulderWristDistance: number): ExercisePhase {
-    if (!this.baselineEstablished || !this.baseline) {
-      return 'rest';
-    }
-
-    // Check if in UP position (shoulders far above wrists)
-    if (shoulderWristDistance >= PUSHUP_THRESHOLDS.UP_SHOULDER_WRIST_DISTANCE_MIN) {
-      this.currentState = PushUpState.UP;
-      console.log(`[PushUpDetector] ✅ Starting position detected (ready for reps)`);
-      return 'up';
-    }
-
-    return 'rest';
-  }
-
-  /**
-   * State 1: UP - Starting position (arms extended, body high)
-   */
-  private handleUpState(
-    wristY: number,
-    ankleY: number,
-    shoulderY: number,
-    hipY: number,
-    kneeY: number,
-    shoulderWristDistance: number
-  ): ExercisePhase {
-    if (!this.baselineEstablished || !this.baseline) {
-      return 'rest';
-    }
-
-    // Check if anchors are staying still
-    const wristMovement = this.previousWristY !== null 
-      ? Math.abs(wristY - this.previousWristY) 
-      : 0;
-    const ankleMovement = this.previousAnkleY !== null 
-      ? Math.abs(ankleY - this.previousAnkleY) 
-      : 0;
-
-    // Check if body is moving down together
-    const shoulderDrop = this.previousShoulderY !== null 
-      ? shoulderY - this.previousShoulderY 
-      : 0; // Positive = moving down
-    const hipDrop = this.previousHipY !== null 
-      ? hipY - this.previousHipY 
-      : 0; // Positive = moving down
-    const kneeDrop = this.previousKneeY !== null 
-      ? kneeY - this.previousKneeY 
-      : 0; // Positive = moving down
-
-    // Transition to descending if:
-    // 1. Body points are moving down together
-    // 2. Anchors are staying still
-    if (
-      shoulderDrop >= PUSHUP_THRESHOLDS.DESCENDING_BODY_DROP &&
-      hipDrop >= PUSHUP_THRESHOLDS.DESCENDING_BODY_DROP &&
-      kneeDrop >= PUSHUP_THRESHOLDS.DESCENDING_BODY_DROP &&
-      wristMovement <= PUSHUP_THRESHOLDS.DESCENDING_ANCHOR_MOVEMENT_MAX &&
-      ankleMovement <= PUSHUP_THRESHOLDS.DESCENDING_ANCHOR_MOVEMENT_MAX
-    ) {
-      this.currentState = PushUpState.DESCENDING;
-      this.repStartTime = Date.now();
-      console.log(`[PushUpDetector] 🔽 Transition: UP → DESCENDING (Shoulder drop: ${shoulderDrop.toFixed(3)}, Anchor movement: wrist=${wristMovement.toFixed(3)}, ankle=${ankleMovement.toFixed(3)})`);
-      return 'transition';
-    }
-
-    return 'up';
-  }
-
-  /**
-   * State 2: DESCENDING - Going down
-   * Body moving down together, anchors staying still
-   */
-  private handleDescendingState(
-    wristY: number,
-    ankleY: number,
-    shoulderY: number,
-    hipY: number,
-    kneeY: number,
-    shoulderWristDistance: number
-  ): ExercisePhase {
-    if (!this.baselineEstablished || !this.baseline) {
-      this.currentState = PushUpState.REST;
-      return 'rest';
-    }
-
-    // Check if anchors are moving too much (should stay still)
-    const wristMovement = this.previousWristY !== null 
-      ? Math.abs(wristY - this.previousWristY) 
-      : 0;
-    const ankleMovement = this.previousAnkleY !== null 
-      ? Math.abs(ankleY - this.previousAnkleY) 
-      : 0;
-
-    // If anchors are moving too much, invalidate the movement (not a proper push-up)
-    if (wristMovement > PUSHUP_THRESHOLDS.DESCENDING_ANCHOR_MOVEMENT_MAX || 
-        ankleMovement > PUSHUP_THRESHOLDS.DESCENDING_ANCHOR_MOVEMENT_MAX) {
-      this.currentState = PushUpState.REST;
-      return 'rest';
-    }
-
-    // Check if we've reached DOWN position (shoulders close to wrists)
-    const isAtDown = shoulderWristDistance <= PUSHUP_THRESHOLDS.DOWN_SHOULDER_WRIST_DISTANCE_MAX;
-
-    if (isAtDown) {
-      this.currentState = PushUpState.DOWN;
-      this.downStateStartTime = Date.now();
-      console.log(`[PushUpDetector] ⬇️ Transition: DESCENDING → DOWN (Shoulder-Wrist distance: ${shoulderWristDistance.toFixed(3)})`);
-      return 'down';
-    }
-
-    // Check if we're going back up (body points rising)
-    const shoulderRise = this.previousShoulderY !== null 
-      ? this.previousShoulderY - shoulderY 
-      : 0; // Positive = moving up
-    const hipRise = this.previousHipY !== null 
-      ? this.previousHipY - hipY 
-      : 0; // Positive = moving up
-    const kneeRise = this.previousKneeY !== null 
-      ? this.previousKneeY - kneeY 
-      : 0; // Positive = moving up
-
-    if (
-      shoulderRise >= PUSHUP_THRESHOLDS.ASCENDING_BODY_RISE &&
-      hipRise >= PUSHUP_THRESHOLDS.ASCENDING_BODY_RISE &&
-      kneeRise >= PUSHUP_THRESHOLDS.ASCENDING_BODY_RISE
-    ) {
-      this.currentState = PushUpState.ASCENDING;
-      console.log(`[PushUpDetector] 🔼 Transition: DESCENDING → ASCENDING (Shoulder rise: ${shoulderRise.toFixed(3)})`);
-      return 'transition';
-    }
-
-    // If we're back to UP position, return to UP
-    if (shoulderWristDistance >= PUSHUP_THRESHOLDS.REP_COMPLETE_SHOULDER_WRIST_DISTANCE_MIN) {
-      this.currentState = PushUpState.UP;
-      return 'up';
-    }
-
-    return 'down';
-  }
-
-  /**
-   * State 3: DOWN - At the bottom of push-up
-   * Shoulders close to wrists
-   */
-  private handleDownState(
-    wristY: number,
-    ankleY: number,
-    shoulderY: number,
-    hipY: number,
-    kneeY: number,
-    shoulderWristDistance: number
-  ): ExercisePhase {
-    if (!this.baselineEstablished || !this.baseline) {
-      this.currentState = PushUpState.REST;
-      return 'rest';
-    }
-
-    const holdDuration = Date.now() - this.downStateStartTime;
-
-    // Check if anchors are moving too much (should stay still)
-    const wristMovement = this.previousWristY !== null 
-      ? Math.abs(wristY - this.previousWristY) 
-      : 0;
-    const ankleMovement = this.previousAnkleY !== null 
-      ? Math.abs(ankleY - this.previousAnkleY) 
-      : 0;
-
-    // Validate DOWN position
-    const isInDownPosition = shoulderWristDistance <= PUSHUP_THRESHOLDS.DOWN_SHOULDER_WRIST_DISTANCE_MAX;
-
-    // Must hold for minimum time
-    if (isInDownPosition && holdDuration >= PUSHUP_THRESHOLDS.DOWN_HOLD_TIME_MS) {
-      // Check if starting to ascend
-      const shoulderRise = this.previousShoulderY !== null 
-        ? this.previousShoulderY - shoulderY 
-        : 0;
-      const hipRise = this.previousHipY !== null 
-        ? this.previousHipY - hipY 
-        : 0;
-      const kneeRise = this.previousKneeY !== null 
-        ? this.previousKneeY - kneeY 
-        : 0;
-
-      if (
-        shoulderRise >= PUSHUP_THRESHOLDS.ASCENDING_BODY_RISE &&
-        hipRise >= PUSHUP_THRESHOLDS.ASCENDING_BODY_RISE &&
-        kneeRise >= PUSHUP_THRESHOLDS.ASCENDING_BODY_RISE &&
-        wristMovement <= PUSHUP_THRESHOLDS.ASCENDING_ANCHOR_MOVEMENT_MAX &&
-        ankleMovement <= PUSHUP_THRESHOLDS.ASCENDING_ANCHOR_MOVEMENT_MAX
-      ) {
-        this.currentState = PushUpState.ASCENDING;
-        console.log(`[PushUpDetector] 🔼 Transition: DOWN → ASCENDING`);
-        return 'transition';
-      }
-      return 'down';
-    }
-
-    // If we're no longer in DOWN position, transition
-    if (!isInDownPosition) {
-      const shoulderRise = this.previousShoulderY !== null 
-        ? this.previousShoulderY - shoulderY 
-        : 0;
-      const hipRise = this.previousHipY !== null 
-        ? this.previousHipY - hipY 
-        : 0;
-      const kneeRise = this.previousKneeY !== null 
-        ? this.previousKneeY - kneeY 
-        : 0;
-
-      if (
-        shoulderRise >= PUSHUP_THRESHOLDS.ASCENDING_BODY_RISE &&
-        hipRise >= PUSHUP_THRESHOLDS.ASCENDING_BODY_RISE &&
-        kneeRise >= PUSHUP_THRESHOLDS.ASCENDING_BODY_RISE &&
-        wristMovement <= PUSHUP_THRESHOLDS.ASCENDING_ANCHOR_MOVEMENT_MAX &&
-        ankleMovement <= PUSHUP_THRESHOLDS.ASCENDING_ANCHOR_MOVEMENT_MAX
-      ) {
-        this.currentState = PushUpState.ASCENDING;
-        console.log(`[PushUpDetector] 🔼 Transition: DOWN → ASCENDING`);
-        return 'transition';
-      } else {
-        this.currentState = PushUpState.DESCENDING;
-        return 'down';
-      }
-    }
-
-    return 'down';
-  }
-
-  /**
-   * State 4: ASCENDING - Coming back up
-   * Body moving up together, anchors staying still
-   */
-  private handleAscendingState(
-    wristY: number,
-    ankleY: number,
-    shoulderY: number,
-    hipY: number,
-    kneeY: number,
-    shoulderWristDistance: number
-  ): ExercisePhase {
-    if (!this.baselineEstablished || !this.baseline) {
-      this.currentState = PushUpState.REST;
-      return 'rest';
-    }
-
-    // Check if anchors are moving too much (should stay still)
-    const wristMovement = this.previousWristY !== null 
-      ? Math.abs(wristY - this.previousWristY) 
-      : 0;
-    const ankleMovement = this.previousAnkleY !== null 
-      ? Math.abs(ankleY - this.previousAnkleY) 
-      : 0;
-
-    // If anchors are moving too much, invalidate the movement (not a proper push-up)
-    if (wristMovement > PUSHUP_THRESHOLDS.ASCENDING_ANCHOR_MOVEMENT_MAX || 
-        ankleMovement > PUSHUP_THRESHOLDS.ASCENDING_ANCHOR_MOVEMENT_MAX) {
-      this.currentState = PushUpState.REST;
-      return 'rest';
-    }
-
-    // Check if we've reached UP position (rep complete)
-    // Shoulders should be far above wrists again
-    const isBackToUp = 
-      shoulderWristDistance >= PUSHUP_THRESHOLDS.REP_COMPLETE_SHOULDER_WRIST_DISTANCE_MIN &&
-      Math.abs(shoulderWristDistance - this.baseline.shoulderWristDistance) <= PUSHUP_THRESHOLDS.REP_COMPLETE_POSITION_TOLERANCE;
-
-    if (isBackToUp) {
-      this.currentState = PushUpState.REP_COMPLETE;
-      return 'up';
-    }
-
-    // If we're going back down, return to descending
-    const shoulderDrop = this.previousShoulderY !== null 
-      ? shoulderY - this.previousShoulderY 
-      : 0;
-    const hipDrop = this.previousHipY !== null 
-      ? hipY - this.previousHipY 
-      : 0;
-    const kneeDrop = this.previousKneeY !== null 
-      ? kneeY - this.previousKneeY 
-      : 0;
-
-    if (
-      shoulderDrop >= PUSHUP_THRESHOLDS.DESCENDING_BODY_DROP &&
-      hipDrop >= PUSHUP_THRESHOLDS.DESCENDING_BODY_DROP &&
-      kneeDrop >= PUSHUP_THRESHOLDS.DESCENDING_BODY_DROP
-    ) {
-      this.currentState = PushUpState.DESCENDING;
-      console.log(`[PushUpDetector] 🔽 Transition: ASCENDING → DESCENDING (Shoulder drop: ${shoulderDrop.toFixed(3)})`);
-      return 'down';
-    }
-
-    return 'transition';
-  }
-
-  /**
-   * State 5: REP_COMPLETE - Rep finished, reset to UP
-   */
-  private handleRepCompleteState(shoulderWristDistance: number): ExercisePhase {
-    // Validate rep duration
-    const repDuration = Date.now() - this.repStartTime;
+  private calculateConfidence(landmarks: Landmark[]): number {
+    // Average visibility of key landmarks for push-ups
+    const keyLandmarks = [
+      landmarks[PoseLandmarkType.LEFT_SHOULDER],
+      landmarks[PoseLandmarkType.RIGHT_SHOULDER],
+      landmarks[PoseLandmarkType.LEFT_ELBOW],
+      landmarks[PoseLandmarkType.RIGHT_ELBOW],
+      landmarks[PoseLandmarkType.LEFT_WRIST],
+      landmarks[PoseLandmarkType.RIGHT_WRIST],
+    ];
     
-    if (repDuration >= PUSHUP_THRESHOLDS.MIN_REP_DURATION_MS &&
-        repDuration <= PUSHUP_THRESHOLDS.MAX_REP_DURATION_MS) {
-      // Increment rep count
-      this.repCount++;
-      console.log(`[PushUpDetector] ✅ REP COMPLETE! Total reps: ${this.repCount}`);
-    } else {
-      console.log(`[PushUpDetector] ⚠️ Invalid rep duration: ${repDuration}ms (expected ${PUSHUP_THRESHOLDS.MIN_REP_DURATION_MS}-${PUSHUP_THRESHOLDS.MAX_REP_DURATION_MS}ms)`);
-    }
-
-    // Reset to UP
-    this.currentState = PushUpState.UP;
-    this.downStateStartTime = 0;
+    const avgVisibility = keyLandmarks.reduce((sum, lm) => {
+      return sum + (lm?.visibility ?? 0);
+    }, 0) / keyLandmarks.length;
     
-    // Update baseline (in case it shifted slightly)
-    if (this.baseline) {
-      this.baseline.shoulderWristDistance = shoulderWristDistance;
-    }
-
-    return 'up';
+    return Math.min(avgVisibility + 0.3, 1.0);
   }
 
-  /**
-   * Calculate variance of an array of numbers
-   */
-  private calculateVariance(values: number[]): number {
-    if (values.length === 0) return 0;
-    const mean = values.reduce((sum, val) => sum + val, 0) / values.length;
-    const squaredDiffs = values.map(val => Math.pow(val - mean, 2));
-    return squaredDiffs.reduce((sum, val) => sum + val, 0) / values.length;
-  }
-
-  /**
-   * Calculate confidence that a push-up is being performed
-   */
-  private calculateConfidence(
-    landmarks: Landmark[],
-    shoulderWristDistance: number,
-    wristY: number,
-    ankleY: number,
-    shoulderY: number,
-    hipY: number,
-    kneeY: number
-  ): number {
-    let confidence = 0;
-
-    // Check if body is in push-up-like position
-    // Shoulders should be above wrists (or close to them when down)
-    if (shoulderWristDistance >= 0.02 && shoulderWristDistance <= 0.3) {
-      confidence += 0.3;
-    }
-
-    // Check if body is relatively aligned (shoulders, hips, knees should be in line)
-    const bodyAlignment = Math.max(
-      Math.abs(shoulderY - hipY),
-      Math.abs(hipY - kneeY),
-      Math.abs(shoulderY - kneeY)
-    );
-    
-    if (bodyAlignment <= PUSHUP_THRESHOLDS.BODY_ALIGNMENT_TOLERANCE) {
-      confidence += 0.3;
-    }
-
-    // Check if wrists are below shoulders (hands on ground)
-    if (wristY > shoulderY) {
-      confidence += 0.2;
-    }
-
-    // Check if ankles are below hips (feet on ground)
-    if (ankleY > hipY) {
-      confidence += 0.2;
-    }
-
-    return Math.min(confidence, 1.0);
-  }
-
-  /**
-   * Reset state machine
-   */
-  private resetState(): void {
-    if (this.currentState !== PushUpState.REST) {
-      this.currentState = PushUpState.REST;
-      this.baselineEstablished = false;
-      this.baseline = null;
-      this.downStateStartTime = 0;
-      this.repStartTime = 0;
-      this.previousWristY = null;
-      this.previousAnkleY = null;
-      this.previousShoulderY = null;
-      this.previousHipY = null;
-      this.previousKneeY = null;
-    }
-  }
-
-  /**
-   * Get current rep count
-   */
   getRepCount(): number {
     return this.repCount;
   }
 
-  /**
-   * Reset rep count
-   */
+  getCalibrationStatus(): CalibrationStatus {
+    return this.calibrationStatus;
+  }
+
   resetRepCount(): void {
     this.repCount = 0;
-    this.currentState = PushUpState.REST;
-    this.baselineEstablished = false;
-    this.baseline = null;
-    this.previousWristY = null;
-    this.previousAnkleY = null;
-    this.previousShoulderY = null;
-    this.previousHipY = null;
-    this.previousKneeY = null;
+    this.state = PushUpState.UP;
+    this.yHistory = [];
+    this.minShoulderY = null;
+    this.maxShoulderY = null;
+    this.lastRepTime = 0;
+    this.downStateStartTime = 0;
+    // Keep calibration - don't reset baseline unless full reset
+  }
+
+  /**
+   * Full reset including calibration
+   * Call this when switching exercises or starting fresh
+   */
+  resetCalibration(): void {
+    this.upPositionBaseline = null;
+    this.calibrationYValues = [];
+    this.calibrationStatus = CalibrationStatus.CALIBRATING;
+    this.minShoulderY = null;
+    this.maxShoulderY = null;
+    this.lastRepTime = 0;
+    this.downStateStartTime = 0;
+    console.log('[PushUpDetector] Calibration reset');
   }
 
   reset(): void {
     super.reset();
-    this.resetState();
     this.repCount = 0;
-    this.wristYHistory = [];
-    this.ankleYHistory = [];
-    this.shoulderYHistory = [];
-    this.hipYHistory = [];
-    this.kneeYHistory = [];
-    this.shoulderWristDistanceHistory = [];
-    this.baselineCandidateHistory = [];
+    this.state = PushUpState.UP;
+    this.yHistory = [];
+    this.upPositionBaseline = null;
+    this.calibrationYValues = [];
+    this.calibrationStatus = CalibrationStatus.CALIBRATING;
+    this.minShoulderY = null;
+    this.maxShoulderY = null;
+    this.lastRepTime = 0;
+    this.downStateStartTime = 0;
+  }
+
+  protected areRequiredLandmarksVisible(landmarks: Landmark[]): boolean {
+    // Need at least one shoulder and one elbow visible
+    const leftShoulderVisible = isLandmarkVisible(landmarks[PoseLandmarkType.LEFT_SHOULDER]);
+    const rightShoulderVisible = isLandmarkVisible(landmarks[PoseLandmarkType.RIGHT_SHOULDER]);
+    const leftElbowVisible = isLandmarkVisible(landmarks[PoseLandmarkType.LEFT_ELBOW]);
+    const rightElbowVisible = isLandmarkVisible(landmarks[PoseLandmarkType.RIGHT_ELBOW]);
+    
+    // At least one complete arm (shoulder + elbow) must be visible
+    const leftArmVisible = leftShoulderVisible && leftElbowVisible;
+    const rightArmVisible = rightShoulderVisible && rightElbowVisible;
+    
+    return leftArmVisible || rightArmVisible;
+  }
+
+  getExercise() {
+    return {
+      id: 'pushup',
+      name: 'Push-Up',
+      category: 'strength' as const,
+      targetMuscles: ['chest', 'triceps', 'shoulders', 'core'],
+      keyPoints: [
+        PoseLandmarkType.LEFT_SHOULDER,
+        PoseLandmarkType.RIGHT_SHOULDER,
+        PoseLandmarkType.LEFT_ELBOW,
+        PoseLandmarkType.RIGHT_ELBOW,
+        PoseLandmarkType.LEFT_WRIST,
+        PoseLandmarkType.RIGHT_WRIST,
+        PoseLandmarkType.LEFT_ANKLE,
+        PoseLandmarkType.RIGHT_ANKLE,
+      ],
+    };
   }
 }
+
+// Export the enum for use in other files
+export { CalibrationStatus };

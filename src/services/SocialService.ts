@@ -1048,10 +1048,18 @@ class SocialService {
         user_id: userId,
       }));
 
-      await supabase
+      const { error: membersError } = await supabase
         .from('group_members')
         .insert(members);
 
+      if (membersError) {
+        console.error('[SocialService] Error adding group members:', membersError);
+        // Try to delete the group if members couldn't be added
+        await supabase.from('groups').delete().eq('id', group.id);
+        throw membersError;
+      }
+
+      console.log('[SocialService] ✅ Group created successfully:', group.id, 'with', members.length, 'members');
       return { success: true, groupId: group.id };
     } catch (error: any) {
       console.error('[SocialService] Error creating group:', error);

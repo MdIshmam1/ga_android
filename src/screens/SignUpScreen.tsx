@@ -20,6 +20,7 @@ import Ionicons from 'react-native-vector-icons/Ionicons';
 import { UI_COLORS } from '../utils/constants';
 import GradientBackground from '../components/GradientBackground';
 import { useAuth } from '../contexts/AuthContext';
+import { authService } from '../services/AuthService';
 
 type SignUpScreenNavigationProp = NativeStackNavigationProp<RootStackParamList, 'SignUp'>;
 
@@ -85,31 +86,18 @@ const SignUpScreen: React.FC = () => {
 
       if (result.success) {
         if (result.requiresVerification) {
-          Alert.alert(
-            'Account Created!', 
-            'Please check your email to verify your account before signing in. We\'ve sent a verification email to ' + email.trim() + '.',
-            [
-              {
-                text: 'Resend Email',
-                onPress: async () => {
-                  const { authService } = await import('../services/AuthService');
-                  const resendResult = await authService.resendVerificationEmail(email.trim());
-                  if (resendResult.success) {
-                    Alert.alert('Email Sent', 'Verification email has been resent. Please check your inbox.');
-                  } else {
-                    Alert.alert('Error', resendResult.error || 'Failed to resend email');
-                  }
-                }
-              },
-              {
-                text: 'OK',
-                onPress: () => {
-                  // Navigate back to login screen
-                  navigation.navigate('Login');
-                }
-              }
-            ]
-          );
+          // Request verification code and navigate to code entry screen
+          const codeResult = await authService.requestEmailVerificationCode(email.trim());
+          if (codeResult.success) {
+            // Navigate to code entry screen (pass password so we can sign in after verification)
+            navigation.navigate('EnterCode', {
+              email: email.trim(),
+              type: 'email_verification',
+              password: password, // Pass password to sign in after verification
+            });
+          } else {
+            Alert.alert('Error', codeResult.error || 'Failed to send verification code');
+          }
         } else {
           // User is automatically signed in (email verification disabled)
           console.log('[SignUpScreen] User signed in, navigating to MainTabs...');

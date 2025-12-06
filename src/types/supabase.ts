@@ -55,6 +55,7 @@ export interface WorkoutSet {
   rep_count: number;
   recorded_at: string;
   challenge_id: string | null;
+  set_number?: number; // Set number within the session (1, 2, 3, etc.)
 }
 
 export interface DailyChallengeSettings {

@@ -52,39 +52,48 @@ const LoginScreen: React.FC = () => {
   }, [authLoading, isAuthenticated, navigation]);
 
   const handleLogin = async () => {
+    console.log('[LoginScreen] handleLogin called');
+    
     if (!email.trim() || !password.trim()) {
       Alert.alert('Error', 'Please enter both email and password');
       return;
     }
 
+    console.log('[LoginScreen] Email and password provided, starting login...');
     setIsLoggingIn(true);
-    console.log('[LoginScreen] Starting login...');
     
     try {
+      console.log('[LoginScreen] Calling signIn...');
       const result = await signIn(email.trim(), password);
-      console.log('[LoginScreen] Login result:', result.success, result.error);
+      console.log('[LoginScreen] Login result received:', result.success, result.error);
       
       setIsLoggingIn(false);
 
       if (!result.success) {
+        console.log('[LoginScreen] Login failed, showing alert');
         Alert.alert('Login Failed', result.error || 'Invalid email or password');
       } else {
-        // Check auth state immediately after successful login
         console.log('[LoginScreen] Login successful, checking auth state...');
-        // Give it a moment for state to update, then check again
+        // Navigation should happen automatically via the useEffect that watches isAuthenticated
+        // But also try direct navigation as fallback
         setTimeout(() => {
+          console.log('[LoginScreen] Checking auth state after delay, isAuthenticated:', isAuthenticated);
           if (isAuthenticated) {
             console.log('[LoginScreen] User is authenticated, navigating...');
             navigation.navigate('MainTabs');
           } else {
             console.log('[LoginScreen] User not authenticated yet, waiting for state update...');
+            // Try navigation anyway after a bit more delay
+            setTimeout(() => {
+              navigation.navigate('MainTabs');
+            }, 1000);
           }
-        }, 300);
+        }, 500);
       }
     } catch (error) {
-      console.error('[LoginScreen] Login error:', error);
+      console.error('[LoginScreen] Login error caught:', error);
       setIsLoggingIn(false);
-      Alert.alert('Error', 'An unexpected error occurred');
+      Alert.alert('Error', 'An unexpected error occurred. Please check the console for details.');
     }
   };
 

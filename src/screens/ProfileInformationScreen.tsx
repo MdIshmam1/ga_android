@@ -22,7 +22,7 @@ import { useAuth } from '../contexts/AuthContext';
 const ProfileInformationScreen: React.FC = () => {
   const navigation = useNavigation();
   const route = useRoute();
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const [editUsername, setEditUsername] = useState<string>('');
   const [editEmail, setEditEmail] = useState<string>('');
 
@@ -82,6 +82,9 @@ const ProfileInformationScreen: React.FC = () => {
           return;
         }
       }
+
+      // Refresh user data in AuthContext to update UI
+      await refreshUser();
 
       Alert.alert('Success', 'Profile information updated successfully', [
         { text: 'OK', onPress: () => navigation.goBack() },

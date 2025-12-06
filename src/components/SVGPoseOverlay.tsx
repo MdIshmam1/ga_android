@@ -61,48 +61,17 @@ const SVGPoseOverlay: React.FC<SVGPoseOverlayProps> = ({
     }
 
     // MediaPipe coordinates are normalized (0-1) relative to pixel buffer
-    // Pixel buffer is always portrait (e.g., 720x1280)
-    // Camera preview rotates, but MediaPipe coordinates stay in portrait space
-    // We need to transform coordinates to match the rotated preview
-    
+    // Simple direct mapping - let the preview layer handle orientation
     const points = landmarks.landmarks;
     const circles: React.ReactElement[] = [];
     const lines: React.ReactElement[] = [];
 
-    // Transform coordinates: rotate from portrait space to current screen orientation
-    // Note: Camera preview uses .resizeAspectFill, so it may crop, but we'll use full screen dimensions
+    // Simple transformation: direct mapping to screen coordinates
     const transformPoint = (x: number, y: number): { x: number; y: number } => {
-      let transformedX: number;
-      let transformedY: number;
-
-      switch (orientation) {
-        case 0: // Portrait - direct mapping
-          transformedX = x * displayWidth;
-          transformedY = y * displayHeight;
-          break;
-        case 90: // Landscape Left - rotate 90° clockwise
-          // MediaPipe coordinates are in portrait space (0-1)
-          // Rotate 90° clockwise: (x, y) -> (1-y, x)
-          // Then scale to landscape screen
-          transformedX = (1 - y) * displayWidth;
-          transformedY = x * displayHeight;
-          break;
-        case 180: // Upside Down
-          transformedX = (1 - x) * displayWidth;
-          transformedY = (1 - y) * displayHeight;
-          break;
-        case 270: // Landscape Right - rotate 90° counter-clockwise
-          // Rotate 90° counter-clockwise: (x, y) -> (y, 1-x)
-          // Then scale to landscape screen
-          transformedX = y * displayWidth;
-          transformedY = (1 - x) * displayHeight;
-          break;
-        default:
-          transformedX = x * displayWidth;
-          transformedY = y * displayHeight;
-      }
-
-      return { x: transformedX, y: transformedY };
+      return {
+        x: x * displayWidth,
+        y: y * displayHeight,
+      };
     };
     
     // Debug: Log first landmark transformation occasionally

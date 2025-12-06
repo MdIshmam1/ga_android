@@ -214,6 +214,62 @@ export function isPersonInFrame(landmarks: Landmark[]): boolean {
 }
 
 /**
+ * Detect body orientation: standing (vertical) vs horizontal (lying down)
+ * Used to distinguish between exercises like squats (standing) and push-ups (horizontal)
+ * 
+ * Key insight: Check both vertical (Y-axis) and horizontal (X-axis) shoulder-to-ankle spans.
+ * - Standing: Vertical span (shoulder Y to ankle Y) > Horizontal span (shoulder X to ankle X)
+ * - Horizontal: Horizontal span >= Vertical span (body is lying down horizontally)
+ * 
+ * @param landmarks - Array of pose landmarks
+ * @returns 'standing' if person is upright, 'horizontal' if lying down, 'unknown' if unclear
+ */
+export function detectBodyOrientation(landmarks: Landmark[]): 'standing' | 'horizontal' | 'unknown' {
+  const leftShoulder = landmarks[PoseLandmarkType.LEFT_SHOULDER];
+  const rightShoulder = landmarks[PoseLandmarkType.RIGHT_SHOULDER];
+  const leftAnkle = landmarks[PoseLandmarkType.LEFT_ANKLE];
+  const rightAnkle = landmarks[PoseLandmarkType.RIGHT_ANKLE];
+  
+  // Check if required landmarks are visible
+  const shoulderVisible = isLandmarkVisible(leftShoulder) && isLandmarkVisible(rightShoulder);
+  const ankleVisible = isLandmarkVisible(leftAnkle) && isLandmarkVisible(rightAnkle);
+  
+  if (!shoulderVisible || !ankleVisible) {
+    return 'unknown';
+  }
+  
+  // Calculate average positions
+  const shoulderX = (leftShoulder.x + rightShoulder.x) / 2;
+  const shoulderY = (leftShoulder.y + rightShoulder.y) / 2;
+  const ankleX = (leftAnkle.x + rightAnkle.x) / 2;
+  const ankleY = (leftAnkle.y + rightAnkle.y) / 2;
+  
+  // Calculate vertical span (Y-axis): distance from shoulder to ankle vertically
+  const verticalSpan = Math.abs(shoulderY - ankleY);
+  
+  // Calculate horizontal span (X-axis): distance from shoulder to ankle horizontally
+  const horizontalSpan = Math.abs(shoulderX - ankleX);
+  
+  // Guard against invalid measurements
+  if (verticalSpan <= 0.01 && horizontalSpan <= 0.01) {
+    return 'unknown';
+  }
+  
+  // Debug logging (occasionally to avoid spam)
+  if (Math.random() < 0.01) { // 1% of frames
+    console.log(`[detectBodyOrientation] verticalSpan: ${verticalSpan.toFixed(3)}, horizontalSpan: ${horizontalSpan.toFixed(3)}, ratio: ${(verticalSpan / horizontalSpan).toFixed(2)}`);
+  }
+  
+  // Standing: Vertical span > Horizontal span (taller than wide)
+  // Horizontal: Horizontal span >= Vertical span (wider than tall, or body is horizontal)
+  if (verticalSpan > horizontalSpan) {
+    return 'standing';
+  } else {
+    return 'horizontal';
+  }
+}
+
+/**
  * Transform landmark coordinates based on device orientation
  * MediaPipe returns coordinates relative to image buffer, which may not match screen orientation
  * @param landmarks - Array of landmarks to transform
