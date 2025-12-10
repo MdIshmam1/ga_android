@@ -33,7 +33,7 @@ const WelcomeSlide: React.FC = () => {
       <View style={styles.content}>
         <Text style={styles.title}>Welcome to{'\n'}WorkoutTracker</Text>
         <Text style={styles.subtitle}>
-          Your AI-powered fitness companion that counts your reps automatically using your phone's camera.
+          15 minutes a day can change your life.{'\n\n'}Set a daily challenge that you will commit to, and then stick to it. You might just become unrecognizable.
         </Text>
         <View style={styles.features}>
           <View style={styles.featureItem}>
@@ -48,6 +48,10 @@ const WelcomeSlide: React.FC = () => {
             <Ionicons name="flame-outline" size={24} color={UI_COLORS.PRIMARY} />
             <Text style={styles.featureText}>Track Your Progress</Text>
           </View>
+          <View style={styles.featureItem}>
+            <Ionicons name="shield-outline" size={24} color={UI_COLORS.PRIMARY} />
+            <Text style={styles.featureText}>Build Discipline and Strength</Text>
+          </View>
         </View>
       </View>
     </View>
@@ -58,10 +62,10 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     paddingHorizontal: 24,
-    paddingTop: 60,
+    paddingTop: 20,
   },
   illustrationContainer: {
-    height: 250,
+    height: 150,
     justifyContent: 'center',
     alignItems: 'center',
     position: 'relative',
@@ -99,13 +103,13 @@ const styles = StyleSheet.create({
   },
   content: {
     flex: 1,
-    paddingTop: 20,
+    paddingTop: 10,
   },
   title: {
     fontSize: 36,
     fontWeight: 'bold',
     color: UI_COLORS.DARK,
-    marginBottom: 16,
+    marginBottom: 20,
     lineHeight: 44,
   },
   subtitle: {

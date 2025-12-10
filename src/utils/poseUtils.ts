@@ -221,34 +221,55 @@ export function isPersonInFrame(landmarks: Landmark[]): boolean {
  * - Standing: Vertical span (shoulder Y to ankle Y) > Horizontal span (shoulder X to ankle X)
  * - Horizontal: Horizontal span >= Vertical span (body is lying down horizontally)
  * 
+ * Uses hip fallback when ankles aren't visible for faster detection.
+ * 
  * @param landmarks - Array of pose landmarks
  * @returns 'standing' if person is upright, 'horizontal' if lying down, 'unknown' if unclear
  */
 export function detectBodyOrientation(landmarks: Landmark[]): 'standing' | 'horizontal' | 'unknown' {
   const leftShoulder = landmarks[PoseLandmarkType.LEFT_SHOULDER];
   const rightShoulder = landmarks[PoseLandmarkType.RIGHT_SHOULDER];
+  const leftHip = landmarks[PoseLandmarkType.LEFT_HIP];
+  const rightHip = landmarks[PoseLandmarkType.RIGHT_HIP];
   const leftAnkle = landmarks[PoseLandmarkType.LEFT_ANKLE];
   const rightAnkle = landmarks[PoseLandmarkType.RIGHT_ANKLE];
   
-  // Check if required landmarks are visible
-  const shoulderVisible = isLandmarkVisible(leftShoulder) && isLandmarkVisible(rightShoulder);
-  const ankleVisible = isLandmarkVisible(leftAnkle) && isLandmarkVisible(rightAnkle);
+  // Use lower visibility threshold (0.3 instead of 0.5) for faster orientation detection
+  const minVis = 0.3;
   
-  if (!shoulderVisible || !ankleVisible) {
+  const shoulderVisible = isLandmarkVisible(leftShoulder, minVis) && isLandmarkVisible(rightShoulder, minVis);
+  const hipVisible = isLandmarkVisible(leftHip, minVis) && isLandmarkVisible(rightHip, minVis);
+  const ankleVisible = isLandmarkVisible(leftAnkle, minVis) && isLandmarkVisible(rightAnkle, minVis);
+  
+  // Must have shoulders
+  if (!shoulderVisible) {
     return 'unknown';
   }
   
-  // Calculate average positions
+  // Calculate average shoulder position
   const shoulderX = (leftShoulder.x + rightShoulder.x) / 2;
   const shoulderY = (leftShoulder.y + rightShoulder.y) / 2;
-  const ankleX = (leftAnkle.x + rightAnkle.x) / 2;
-  const ankleY = (leftAnkle.y + rightAnkle.y) / 2;
   
-  // Calculate vertical span (Y-axis): distance from shoulder to ankle vertically
-  const verticalSpan = Math.abs(shoulderY - ankleY);
+  // Try ankles first, fall back to hips for faster detection
+  let lowerX: number;
+  let lowerY: number;
+  let usingFallback = false;
   
-  // Calculate horizontal span (X-axis): distance from shoulder to ankle horizontally
-  const horizontalSpan = Math.abs(shoulderX - ankleX);
+  if (ankleVisible) {
+    lowerX = (leftAnkle.x + rightAnkle.x) / 2;
+    lowerY = (leftAnkle.y + rightAnkle.y) / 2;
+  } else if (hipVisible) {
+    // Fallback to hips - still works for orientation detection
+    lowerX = (leftHip.x + rightHip.x) / 2;
+    lowerY = (leftHip.y + rightHip.y) / 2;
+    usingFallback = true;
+  } else {
+    return 'unknown';
+  }
+  
+  // Calculate spans
+  const verticalSpan = Math.abs(shoulderY - lowerY);
+  const horizontalSpan = Math.abs(shoulderX - lowerX);
   
   // Guard against invalid measurements
   if (verticalSpan <= 0.01 && horizontalSpan <= 0.01) {
@@ -256,12 +277,12 @@ export function detectBodyOrientation(landmarks: Landmark[]): 'standing' | 'hori
   }
   
   // Debug logging (occasionally to avoid spam)
-  if (Math.random() < 0.01) { // 1% of frames
-    console.log(`[detectBodyOrientation] verticalSpan: ${verticalSpan.toFixed(3)}, horizontalSpan: ${horizontalSpan.toFixed(3)}, ratio: ${(verticalSpan / horizontalSpan).toFixed(2)}`);
+  if (Math.random() < 0.02) {
+    console.log(`[detectBodyOrientation] vSpan: ${verticalSpan.toFixed(3)}, hSpan: ${horizontalSpan.toFixed(3)}, using: ${usingFallback ? 'HIPS' : 'ankles'}`);
   }
   
   // Standing: Vertical span > Horizontal span (taller than wide)
-  // Horizontal: Horizontal span >= Vertical span (wider than tall, or body is horizontal)
+  // Horizontal: Horizontal span >= Vertical span (wider than tall)
   if (verticalSpan > horizontalSpan) {
     return 'standing';
   } else {

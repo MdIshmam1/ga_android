@@ -1,4 +1,7 @@
 import { supabase } from './supabase';
+import { notificationService } from './NotificationService';
+import { achievementService, SessionAchievementData, AchievementResult } from './AchievementService';
+import { pushNotificationService } from './PushNotificationService';
 import { WorkoutSet, WorkoutSession, Exercise, UserExerciseStats } from '../types/supabase';
 
 export interface WorkoutRecord {
@@ -21,14 +24,28 @@ class SupabaseWorkoutService {
   private lastActivityTime: number = 0;
   private currentSetNumber: number = 1;
   private currentSetReps: Map<string, number> = new Map(); // Track reps per exercise in current set
+  private pendingAchievements: AchievementResult[] = []; // Store achievements for celebration modal
 
-  async initialize() {
-    // Get current user
-    const { data: { user } } = await supabase.auth.getUser();
-    if (user) {
-      this.currentUserId = user.id;
-      // Ensure user profile exists
-      await this.ensureUserProfile(user.id, user.email);
+  async initialize(userId?: string) {
+    // Optional initialization - only needed for authenticated users
+    // If no user is provided and no user is logged in, skip initialization
+    if (userId) {
+      this.currentUserId = userId;
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        await this.ensureUserProfile(userId, user.email);
+      }
+    } else {
+      // Get current user (if authenticated)
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user) {
+        this.currentUserId = user.id;
+        // Ensure user profile exists
+        await this.ensureUserProfile(user.id, user.email);
+      } else {
+        // No user logged in - this is OK for unauthenticated mode
+        this.currentUserId = null;
+      }
     }
   }
 
@@ -129,6 +146,14 @@ class SupabaseWorkoutService {
       // Check and mark daily challenge completion
       await this.checkAndMarkDailyChallengeCompletion();
 
+      // Check for achievements (personal records)
+      await this.checkAchievementsForSession(sessionId);
+
+      // Send workout complete notification
+      await this.sendWorkoutCompleteNotification(sessionId);
+
+      // Note: Activity tracking removed - no longer needed for anonymous users
+
       console.log('[SupabaseWorkoutService] ✅ Successfully ended workout session:', sessionId);
     } catch (error) {
       console.error('[SupabaseWorkoutService] Error ending session:', error);
@@ -136,6 +161,174 @@ class SupabaseWorkoutService {
       // ALWAYS clear the session state, even if there was an error
       this.currentSession = null;
       console.log('[SupabaseWorkoutService] Cleared currentSession state');
+    }
+  }
+
+  /**
+   * Check for achievements (personal records) after a workout session
+   */
+  private async checkAchievementsForSession(sessionId: string): Promise<void> {
+    if (!this.currentUserId) return;
+
+    try {
+      // Get workout sets for this session grouped by exercise
+      const { data: workoutSets, error } = await supabase
+        .from('workout_sets')
+        .select(`
+          exercise_id,
+          rep_count,
+          set_number,
+          exercises:exercise_id (
+            id,
+            name,
+            slug
+          )
+        `)
+        .eq('session_id', sessionId);
+
+      if (error || !workoutSets || workoutSets.length === 0) {
+        return;
+      }
+
+      // Group by exercise and calculate max reps per set and total reps
+      const exerciseData = new Map<string, {
+        exerciseId: string;
+        exerciseName: string;
+        maxRepsInSession: number;
+        totalRepsInSession: number;
+      }>();
+
+      for (const set of workoutSets) {
+        const exerciseId = set.exercise_id;
+        const exerciseName = (set as any).exercises?.name || 'Exercise';
+        const repCount = set.rep_count || 0;
+
+        if (!exerciseData.has(exerciseId)) {
+          exerciseData.set(exerciseId, {
+            exerciseId,
+            exerciseName,
+            maxRepsInSession: repCount,
+            totalRepsInSession: repCount,
+          });
+        } else {
+          const current = exerciseData.get(exerciseId)!;
+          current.maxRepsInSession = Math.max(current.maxRepsInSession, repCount);
+          current.totalRepsInSession += repCount;
+        }
+      }
+
+      // Convert to array for achievement service
+      const sessionAchievementData: SessionAchievementData[] = Array.from(exerciseData.values());
+
+      // Check for achievements
+      await achievementService.initialize(this.currentUserId);
+      const achievements = await achievementService.checkAndRecordNewRecords(sessionAchievementData);
+
+      if (achievements.length > 0) {
+        this.pendingAchievements = achievements;
+        console.log('[SupabaseWorkoutService] 🏆 New achievements detected:', achievements.length);
+
+        // Schedule streak warning cancellation if daily challenge is now complete
+        const isCompleted = await this.isTodayChallengeCompleted();
+        if (isCompleted) {
+          await pushNotificationService.cancelStreakWarning();
+        }
+      }
+    } catch (error) {
+      console.error('[SupabaseWorkoutService] Error checking achievements:', error);
+    }
+  }
+
+  /**
+   * Get pending achievements for celebration modal
+   */
+  getPendingAchievements(): AchievementResult[] {
+    return [...this.pendingAchievements];
+  }
+
+  /**
+   * Clear pending achievements after showing celebration modal
+   */
+  clearPendingAchievements(): void {
+    this.pendingAchievements = [];
+  }
+
+  /**
+   * Send workout complete notification after a session ends
+   */
+  private async sendWorkoutCompleteNotification(sessionId: string): Promise<void> {
+    if (!this.currentUserId) return;
+
+    try {
+      // Get workout sets for this session
+      const { data: workoutSets, error } = await supabase
+        .from('workout_sets')
+        .select(`
+          exercise_id,
+          rep_count,
+          recorded_at,
+          exercises:exercise_id (
+            name
+          )
+        `)
+        .eq('session_id', sessionId);
+
+      if (error || !workoutSets || workoutSets.length === 0) {
+        return; // No sets recorded, no notification needed
+      }
+
+      // Calculate total reps per exercise
+      const exerciseTotals = new Map<string, { name: string; total: number }>();
+      let earliestTime: Date | null = null;
+      let latestTime: Date | null = null;
+
+      for (const set of workoutSets) {
+        const exerciseName = (set as any).exercises?.name || 'Exercise';
+        const repCount = set.rep_count || 0;
+        const recordedAt = new Date(set.recorded_at);
+
+        if (!earliestTime || recordedAt < earliestTime) earliestTime = recordedAt;
+        if (!latestTime || recordedAt > latestTime) latestTime = recordedAt;
+
+        if (!exerciseTotals.has(set.exercise_id)) {
+          exerciseTotals.set(set.exercise_id, { name: exerciseName, total: repCount });
+        } else {
+          const current = exerciseTotals.get(set.exercise_id)!;
+          current.total += repCount;
+        }
+      }
+
+      // Calculate session duration in seconds
+      let sessionDuration: number | undefined;
+      if (earliestTime && latestTime) {
+        sessionDuration = Math.round((latestTime.getTime() - earliestTime.getTime()) / 1000);
+      }
+
+      // Create notification for primary exercise (one with most reps)
+      let primaryExercise = { name: 'Exercise', total: 0 };
+      let totalAllReps = 0;
+      for (const [, data] of exerciseTotals) {
+        totalAllReps += data.total;
+        if (data.total > primaryExercise.total) {
+          primaryExercise = data;
+        }
+      }
+
+      // Only send if there were actual reps recorded
+      if (totalAllReps > 0) {
+        const exerciseNames = Array.from(exerciseTotals.values())
+          .map(e => e.name)
+          .join(' & ');
+
+        await notificationService.createWorkoutCompleteNotification(
+          this.currentUserId,
+          exerciseNames,
+          totalAllReps,
+          sessionDuration
+        );
+      }
+    } catch (error) {
+      console.error('[SupabaseWorkoutService] Error sending workout complete notification:', error);
     }
   }
 
@@ -334,6 +527,59 @@ class SupabaseWorkoutService {
       }
 
       console.log(`[SupabaseWorkoutService] Updated challenge progress: challenge ${challengeId}, +${repsCompleted} reps`);
+
+      // Notify opponent(s) of progress (for VS mode challenges)
+      try {
+        const { data: challenge } = await supabase
+          .from('challenges')
+          .select('mode')
+          .eq('id', challengeId)
+          .single();
+
+        if (challenge && challenge.mode === 'vs') {
+          // Get all participants except current user
+          const { data: participants } = await supabase
+            .from('challenge_participants')
+            .select('user_id')
+            .eq('challenge_id', challengeId)
+            .eq('status', 'accepted')
+            .neq('user_id', this.currentUserId);
+
+          if (participants && participants.length > 0) {
+            const { data: userData } = await supabase
+              .from('users')
+              .select('username, email')
+              .eq('id', this.currentUserId)
+              .single();
+
+            const userName = userData?.username || userData?.email?.split('@')[0] || 'Someone';
+            const { data: exerciseData } = await supabase
+              .from('exercises')
+              .select('name')
+              .eq('id', exerciseId)
+              .single();
+
+            const exerciseName = exerciseData?.name || 'exercise';
+
+            // Notify each opponent
+            for (const participant of participants) {
+              await notificationService.createNotification(
+                participant.user_id,
+                'opponent_progress',
+                'Opponent Progress Update',
+                `${userName} just completed ${repsCompleted} ${exerciseName} reps in your VS challenge!`,
+                {
+                  challenge_id: challengeId,
+                  friend_id: this.currentUserId,
+                }
+              );
+            }
+          }
+        }
+      } catch (notifError) {
+        console.error('[SupabaseWorkoutService] Error creating progress notification:', notifError);
+        // Don't fail progress update if notification fails
+      }
     } catch (error) {
       console.error('[SupabaseWorkoutService] Error updating challenge progress:', error);
     }
@@ -772,9 +1018,9 @@ class SupabaseWorkoutService {
   /**
    * Get daily streak (consecutive days with daily challenge completed)
    */
-  async getDailyStreak(): Promise<number> {
+  async getDailyStreak(): Promise<{ count: number; isFrozen: boolean; lastStreakCount: number }> {
     if (!this.currentUserId) {
-      return 0;
+      return { count: 0, isFrozen: false, lastStreakCount: 0 };
     }
 
     try {
@@ -786,21 +1032,34 @@ class SupabaseWorkoutService {
         .order('completion_date', { ascending: false });
 
       if (error) throw error;
-      if (!completions || completions.length === 0) return 0;
+      if (!completions || completions.length === 0) {
+        return { count: 0, isFrozen: false, lastStreakCount: 0 };
+      }
 
       // Get unique dates (already unique due to UNIQUE constraint, but sort for safety)
       const completionDates = Array.from(
         new Set(completions.map(c => c.completion_date))
       ).sort().reverse();
 
-      if (completionDates.length === 0) return 0;
+      if (completionDates.length === 0) {
+        return { count: 0, isFrozen: false, lastStreakCount: 0 };
+      }
 
       // Check if today has a completion
-      const today = new Date().toISOString().split('T')[0];
-      const todayHasCompletion = completionDates.includes(today);
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      const todayString = today.toISOString().split('T')[0];
+      const todayHasCompletion = completionDates.includes(todayString);
 
-      // Start counting from today or yesterday
-      let streak = 0;
+      // Check if yesterday has a completion
+      const yesterday = new Date();
+      yesterday.setDate(yesterday.getDate() - 1);
+      yesterday.setHours(0, 0, 0, 0);
+      const yesterdayString = yesterday.toISOString().split('T')[0];
+      const yesterdayHasCompletion = completionDates.includes(yesterdayString);
+
+      // Calculate current active streak (consecutive days from today or yesterday)
+      let activeStreak = 0;
       let currentDate = new Date();
       currentDate.setHours(0, 0, 0, 0);
 
@@ -808,20 +1067,86 @@ class SupabaseWorkoutService {
         currentDate.setDate(currentDate.getDate() - 1);
       }
 
-      // Count consecutive days backwards
+      // Count consecutive days backwards from today/yesterday
       while (true) {
         const dateString = currentDate.toISOString().split('T')[0];
         if (completionDates.includes(dateString)) {
-          streak++;
+          activeStreak++;
           currentDate.setDate(currentDate.getDate() - 1);
         } else {
           break;
         }
       }
 
-      return streak;
+      // Calculate last streak count (the count before it was frozen/broken)
+      // This is the same as activeStreak when active, or the broken streak when inactive
+      let lastStreakCount = activeStreak;
+
+      // If no active streak, find the most recent broken streak
+      if (activeStreak === 0) {
+        // Find the most recent streak that was broken
+        // Look for the most recent completion and count backwards from there
+        if (completionDates.length > 0) {
+          const mostRecentDate = new Date(completionDates[0]);
+          mostRecentDate.setHours(0, 0, 0, 0);
+          let checkDate = new Date(mostRecentDate);
+          let brokenStreak = 0;
+
+          while (true) {
+            const dateString = checkDate.toISOString().split('T')[0];
+            if (completionDates.includes(dateString)) {
+              brokenStreak++;
+              checkDate.setDate(checkDate.getDate() - 1);
+            } else {
+              break;
+            }
+          }
+          lastStreakCount = brokenStreak;
+        }
+      }
+
+      // Determine if streak is frozen
+      // Frozen if: 
+      // 1. Yesterday was completed, today is not completed (recently broken)
+      // OR
+      // 2. No active streak but there was a previous streak (broken streak)
+      const isFrozen = (!todayHasCompletion && yesterdayHasCompletion && activeStreak > 0) ||
+                      (activeStreak === 0 && lastStreakCount > 0);
+
+      return {
+        count: activeStreak,
+        isFrozen,
+        lastStreakCount: isFrozen ? lastStreakCount : (activeStreak > 0 ? activeStreak : lastStreakCount),
+      };
     } catch (error) {
       console.error('[SupabaseWorkoutService] Error calculating streak:', error);
+      return { count: 0, isFrozen: false, lastStreakCount: 0 };
+    }
+  }
+
+  /**
+   * Get total workout count for current user
+   */
+  async getWorkoutCount(): Promise<number> {
+    if (!this.currentUserId) {
+      return 0;
+    }
+
+    try {
+      const { count, error } = await supabase
+        .from('workout_sessions')
+        .select('*', { count: 'exact', head: true })
+        .eq('user_id', this.currentUserId)
+        .not('completed_at', 'is', null);
+
+      if (error) {
+        console.error('[SupabaseWorkoutService] Error getting workout count:', error);
+        return 0;
+      }
+
+      return count || 0;
+    } catch (error) {
+      console.error('[SupabaseWorkoutService] Error getting workout count:', error);
       return 0;
     }
   }
@@ -1009,7 +1334,7 @@ class SupabaseWorkoutService {
         if (marked) {
           console.log('[SupabaseWorkoutService] ✅ Daily challenge completed and marked!');
           // Add a small delay to ensure database commit
-          await new Promise(resolve => setTimeout(resolve, 200));
+          await new Promise<void>(resolve => setTimeout(() => resolve(), 200));
           return true; // Just completed now
         } else {
           console.log('[SupabaseWorkoutService] ⚠️ Failed to mark daily challenge as completed');
@@ -1029,6 +1354,52 @@ class SupabaseWorkoutService {
     } catch (error) {
       console.error('[SupabaseWorkoutService] Error checking daily challenge completion:', error);
       return false;
+    }
+  }
+
+  /**
+   * Get all dates where workouts were performed within a date range
+   * Returns array of date strings in format 'YYYY-MM-DD'
+   */
+  async getWorkoutDates(startDate: Date, endDate: Date): Promise<string[]> {
+    if (!this.currentUserId) {
+      console.error('[SupabaseWorkoutService] No user logged in');
+      return [];
+    }
+
+    try {
+      const startString = startDate.toISOString().split('T')[0];
+      const endString = endDate.toISOString().split('T')[0];
+
+      // Get all workout sessions within the date range
+      const { data: sessions, error } = await supabase
+        .from('workout_sessions')
+        .select('started_at')
+        .eq('user_id', this.currentUserId)
+        .gte('started_at', `${startString}T00:00:00.000Z`)
+        .lte('started_at', `${endString}T23:59:59.999Z`)
+        .order('started_at', { ascending: true });
+
+      if (error) {
+        console.error('[SupabaseWorkoutService] Error getting workout dates:', error);
+        return [];
+      }
+
+      // Extract unique dates from sessions
+      const workoutDates = Array.from(
+        new Set(
+          (sessions || []).map(s => {
+            const date = new Date(s.started_at);
+            date.setHours(0, 0, 0, 0);
+            return date.toISOString().split('T')[0];
+          })
+        )
+      );
+
+      return workoutDates;
+    } catch (error) {
+      console.error('[SupabaseWorkoutService] Error getting workout dates:', error);
+      return [];
     }
   }
 }

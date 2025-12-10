@@ -7,15 +7,21 @@ import {
   StatusBar,
   ScrollView,
   TouchableOpacity,
+  Alert,
 } from 'react-native';
+import { useNavigation } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import type { RootStackParamList } from '../../App';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { UI_COLORS } from '../utils/constants';
 import GradientBackground from '../components/GradientBackground';
 import SwipeableScreen from '../components/SwipeableScreen';
 import { useAuth } from '../contexts/AuthContext';
-import { Alert } from 'react-native';
+
+type MoreScreenNavigationProp = NativeStackNavigationProp<RootStackParamList>;
 
 const MoreScreen: React.FC = () => {
+  const navigation = useNavigation<MoreScreenNavigationProp>();
   const { signOut } = useAuth();
 
   const handleProfileInformation = () => {
@@ -52,6 +58,12 @@ const MoreScreen: React.FC = () => {
               console.log('[MoreScreen] Sign out initiated');
               await signOut();
               console.log('[MoreScreen] Sign out completed');
+              
+              // Explicitly navigate to Login screen after logout
+              navigation.reset({
+                index: 0,
+                routes: [{ name: 'Login' }],
+              });
             } catch (error) {
               console.error('[MoreScreen] Sign out error:', error);
               Alert.alert('Error', 'Failed to sign out. Please try again.');

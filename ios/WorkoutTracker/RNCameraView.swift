@@ -12,6 +12,10 @@ class RNCameraView: UIView {
   private var currentOrientation: UIDeviceOrientation = .portrait
   private var orientationObserver: NSObjectProtocol?
   
+  // Store camera frame dimensions for coordinate transformation
+  private var cameraFrameWidth: CGFloat = 1280
+  private var cameraFrameHeight: CGFloat = 720
+  
   // Debug counters
   private var callbackCount = 0
 
@@ -41,6 +45,97 @@ class RNCameraView: UIView {
     if let observer = orientationObserver {
       NotificationCenter.default.removeObserver(observer)
     }
+  }
+  
+  // MARK: - Coordinate Transformation
+  
+  /// Transforms normalized MediaPipe coordinates (0-1 in camera space)
+  /// to normalized coordinates (0-1 in view space) accounting for resizeAspectFill cropping
+  private func transformLandmarkToViewSpace(
+    normalizedX: Float,
+    normalizedY: Float
+  ) -> (x: Float, y: Float) {
+    let viewWidth = self.bounds.width
+    let viewHeight = self.bounds.height
+    
+    // Avoid division by zero
+    guard viewWidth > 0, viewHeight > 0, cameraFrameWidth > 0, cameraFrameHeight > 0 else {
+      return (normalizedX, normalizedY)
+    }
+    
+    // Calculate aspect ratios
+    let cameraAspect = cameraFrameWidth / cameraFrameHeight
+    let viewAspect = viewWidth / viewHeight
+    
+    var scale: CGFloat
+    var offsetX: CGFloat = 0
+    var offsetY: CGFloat = 0
+    
+    if cameraAspect > viewAspect {
+      // Camera is wider than view - crop left/right
+      // Scale to match heights, then calculate horizontal offset
+      scale = viewHeight / cameraFrameHeight
+      let scaledCameraWidth = cameraFrameWidth * scale
+      offsetX = (scaledCameraWidth - viewWidth) / 2.0
+    } else {
+      // Camera is taller than view - crop top/bottom
+      // Scale to match widths, then calculate vertical offset
+      scale = viewWidth / cameraFrameWidth
+      let scaledCameraHeight = cameraFrameHeight * scale
+      offsetY = (scaledCameraHeight - viewHeight) / 2.0
+    }
+    
+    // Transform from camera pixel coords to view pixel coords
+    let cameraPixelX = CGFloat(normalizedX) * cameraFrameWidth
+    let cameraPixelY = CGFloat(normalizedY) * cameraFrameHeight
+    
+    let viewPixelX = (cameraPixelX * scale) - offsetX
+    let viewPixelY = (cameraPixelY * scale) - offsetY
+    
+    // Normalize back to 0-1 range for view space
+    let viewNormalizedX = Float(viewPixelX / viewWidth)
+    let viewNormalizedY = Float(viewPixelY / viewHeight)
+    
+    return (viewNormalizedX, viewNormalizedY)
+  }
+  
+  /// Transforms all landmarks in the data dictionary
+  private func transformLandmarksData(_ data: [String: Any]) -> [String: Any] {
+    var transformedData = data
+    
+    guard let landmarks = data["landmarks"] as? [[String: Any]] else {
+      return data
+    }
+    
+    var transformedLandmarks: [[String: Any]] = []
+    
+    for landmark in landmarks {
+      guard let x = landmark["x"] as? NSNumber,
+            let y = landmark["y"] as? NSNumber else {
+        transformedLandmarks.append(landmark)
+        continue
+      }
+      
+      let transformed = transformLandmarkToViewSpace(
+        normalizedX: x.floatValue,
+        normalizedY: y.floatValue
+      )
+      
+      var transformedLandmark = landmark
+      transformedLandmark["x"] = NSNumber(value: transformed.x)
+      transformedLandmark["y"] = NSNumber(value: transformed.y)
+      transformedLandmarks.append(transformedLandmark)
+    }
+    
+    transformedData["landmarks"] = transformedLandmarks
+    
+    // Add view dimensions for debugging (optional)
+    transformedData["viewWidth"] = self.bounds.width
+    transformedData["viewHeight"] = self.bounds.height
+    transformedData["cameraWidth"] = cameraFrameWidth
+    transformedData["cameraHeight"] = cameraFrameHeight
+    
+    return transformedData
   }
   
   private func setupOrientationObserver() {
@@ -137,7 +232,6 @@ class RNCameraView: UIView {
 
   private func setupMediaPipeCallback() {
     // Set up the MediaPipe callback to forward landmarks to React Native
-    // Create a wrapper that converts RCTDirectEventBlock to our callback type
     let callback: RCTDirectEventBlock = { [weak self] landmarksData in
       guard let self = self else { return }
       guard let data = landmarksData as? [String: Any] else {
@@ -145,22 +239,25 @@ class RNCameraView: UIView {
         return
       }
       
+      // Transform landmarks from camera space to view space
+      let transformedData = self.transformLandmarksData(data)
+      
       // Log occasionally to verify callback is working
       self.callbackCount += 1
       if self.callbackCount % 30 == 0 { // Every ~1 second at 30fps
-        let hasPose = data["hasPose"] as? Bool ?? false
-        let landmarkCount = (data["landmarks"] as? [[String: Any]])?.count ?? 0
-        print("[RNCameraView] 📥 Received landmarks: hasPose=\(hasPose), count=\(landmarkCount)")
+        let hasPose = transformedData["hasPose"] as? Bool ?? false
+        let landmarkCount = (transformedData["landmarks"] as? [[String: Any]])?.count ?? 0
+        print("[RNCameraView] 📥 Landmarks transformed: hasPose=\(hasPose), count=\(landmarkCount), view=\(Int(self.bounds.width))x\(Int(self.bounds.height)), camera=\(Int(self.cameraFrameWidth))x\(Int(self.cameraFrameHeight))")
       }
       
       if let onLandmarksDetected = self.onLandmarksDetected {
-        onLandmarksDetected(data)
+        onLandmarksDetected(transformedData)
       } else {
         print("[RNCameraView] ⚠️ onLandmarksDetected is nil!")
       }
     }
     mediaPipe.setOnLandmarksDetected(callback)
-    print("[RNCameraView] ✅ MediaPipe callback set up")
+    print("[RNCameraView] ✅ MediaPipe callback set up with coordinate transformation")
   }
 
   private func setupCamera() {
@@ -180,6 +277,10 @@ class RNCameraView: UIView {
     // Create capture session
     captureSession = AVCaptureSession()
     captureSession?.sessionPreset = .hd1280x720
+    
+    // Store expected camera dimensions based on preset
+    cameraFrameWidth = 1280
+    cameraFrameHeight = 720
 
     // Get front camera
     guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) else {
@@ -297,9 +398,7 @@ class RNCameraView: UIView {
     }
     
     // Reapply orientation settings BEFORE committing configuration
-    // Get the connection - it may have changed with the new input
     if let videoOutput = videoOutput {
-      // Get all video connections and update them
       for connection in videoOutput.connections {
         if connection.isVideoOrientationSupported {
           updateCameraOrientation()
@@ -338,9 +437,16 @@ extension RNCameraView: AVCaptureVideoDataOutputSampleBufferDelegate {
 
     isProcessingFrame = true
 
-    // Get image dimensions
+    // Get actual image dimensions from the pixel buffer
     let width = CVPixelBufferGetWidth(pixelBuffer)
     let height = CVPixelBufferGetHeight(pixelBuffer)
+    
+    // Store camera frame dimensions for coordinate transformation
+    // Note: These may be swapped based on orientation, but MediaPipe handles that
+    DispatchQueue.main.async { [weak self] in
+      self?.cameraFrameWidth = CGFloat(width)
+      self?.cameraFrameHeight = CGFloat(height)
+    }
 
     // Calculate orientation value for MediaPipe based on current device orientation
     let orientation: Int

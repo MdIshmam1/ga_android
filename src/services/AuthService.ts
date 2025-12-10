@@ -50,6 +50,7 @@ class AuthService {
     }
   }
 
+
   async signUp(email: string, password: string, username: string): Promise<{ success: boolean; error?: string; requiresVerification?: boolean }> {
     try {
       console.log('[AuthService] signUp called with:', { email, username: username.substring(0, 10) + '...' });
@@ -98,10 +99,17 @@ class AuthService {
       }
 
       // Sign up with Supabase Auth
+      // Note: We disable email confirmation redirect to prevent Supabase's default verification email
+      // We use our custom 6-digit code system instead
       console.log('[AuthService] Attempting to create auth user with email:', email);
       const { data: authData, error: authError } = await supabase.auth.signUp({
         email,
         password,
+        options: {
+          emailRedirectTo: undefined, // Don't send default verification email
+          // Note: To fully disable Supabase's default email, you must also disable
+          // "Enable email confirmations" in Supabase Dashboard → Authentication → Settings
+        },
       });
 
       if (authError) {
@@ -127,31 +135,158 @@ class AuthService {
         // This ensures users verify their email via our 6-digit code system
         const requiresVerification = true;
         
-        // Try to create/update user profile using upsert
-        // If profile already exists (from database trigger), it will be updated
-        console.log('[AuthService] Creating/updating user profile...');
-        const { error: profileError } = await supabase
-          .from('users')
-          .upsert({
-            id: authData.user.id,
-            email,
-            username: trimmedUsername,
-          }, {
-            onConflict: 'id'
-          });
-
-        if (profileError) {
-          console.error('[AuthService] Error creating/updating profile:', profileError);
+        // The database trigger (handle_new_user) automatically creates the profile
+        // We just need to update it with the username
+        // Retry logic: The trigger might take a moment to complete
+        console.log('[AuthService] Updating user profile with username...', {
+          userId: authData.user.id,
+          username: trimmedUsername,
+          usernameLength: trimmedUsername.length
+        });
+        
+        // Check authentication context before attempting update
+        const { data: { session: currentSession }, error: sessionError } = await supabase.auth.getSession();
+        console.log('[AuthService] Current session check:', {
+          hasSession: !!currentSession,
+          sessionUserId: currentSession?.user?.id,
+          matchesAuthUser: currentSession?.user?.id === authData.user.id,
+          sessionError: sessionError?.message
+        });
+        
+        // Also check auth.uid() directly via a test query
+        const { data: { user: currentUser }, error: userError } = await supabase.auth.getUser();
+        console.log('[AuthService] Current user check:', {
+          hasUser: !!currentUser,
+          userId: currentUser?.id,
+          matchesAuthUser: currentUser?.id === authData.user.id,
+          userError: userError?.message
+        });
+        
+        let profileUpdated = false;
+        let lastError: any = null;
+        
+        // Try up to 3 times with exponential backoff
+        for (let attempt = 0; attempt < 3; attempt++) {
+          if (attempt > 0) {
+            // Wait before retry: 500ms, 1000ms
+            const delay = 500 * Math.pow(2, attempt - 1);
+            console.log(`[AuthService] Retry attempt ${attempt + 1} after ${delay}ms delay...`);
+            await new Promise(resolve => setTimeout(resolve, delay));
+          }
           
-          // If username conflict (unique constraint on username)
-          if (profileError.code === '23505' && profileError.message?.includes('username')) {
+          console.log(`[AuthService] Update attempt ${attempt + 1}:`, {
+            userId: authData.user.id,
+            username: trimmedUsername,
+            timestamp: new Date().toISOString()
+          });
+          
+          // Try to update the profile
+          const { data: updateData, error: updateError } = await supabase
+            .from('users')
+            .update({
+              username: trimmedUsername,
+            })
+            .eq('id', authData.user.id)
+            .select(); // Select to get response data
+
+          if (!updateError) {
+            // Success!
+            profileUpdated = true;
+            console.log('[AuthService] Profile updated successfully:', {
+              attempt: attempt + 1,
+              updatedRows: updateData?.length || 0,
+              data: updateData
+            });
+            break;
+          }
+          
+          lastError = updateError;
+          console.error(`[AuthService] Update attempt ${attempt + 1} failed:`, {
+            errorCode: updateError.code,
+            errorMessage: updateError.message,
+            errorDetails: updateError.details,
+            errorHint: updateError.hint,
+            fullError: JSON.stringify(updateError, null, 2)
+          });
+          
+          // If username conflict, don't retry
+          if (updateError.code === '23505' && updateError.message?.includes('username')) {
             console.log('[AuthService] Username conflict detected');
             return { success: false, error: 'Username is already taken. Please choose another.' };
           }
           
-          // Other profile errors
-          return { success: false, error: profileError.message || 'Failed to create profile' };
+          // If RLS policy violation
+          if (updateError.code === '42501' || updateError.message?.includes('policy') || updateError.message?.includes('permission denied')) {
+            console.error('[AuthService] RLS policy violation detected:', {
+              code: updateError.code,
+              message: updateError.message,
+              hint: 'This suggests auth.uid() might not match the user id, or RLS policy is blocking the update'
+            });
+          }
+          
+          // If profile doesn't exist (trigger hasn't run yet), try insert
+          if (updateError.code === 'PGRST116' || updateError.message?.includes('No rows')) {
+            console.log('[AuthService] Profile not found, attempting insert...', {
+              userId: authData.user.id,
+              email,
+              username: trimmedUsername
+            });
+            const { data: insertData, error: insertError } = await supabase
+              .from('users')
+              .insert({
+                id: authData.user.id,
+                email,
+                username: trimmedUsername,
+              })
+              .select(); // Select to get response data
+
+            if (!insertError) {
+              // Insert succeeded
+              profileUpdated = true;
+              console.log('[AuthService] Profile created successfully:', {
+                attempt: attempt + 1,
+                insertedRows: insertData?.length || 0,
+                data: insertData
+              });
+              break;
+            }
+            
+            console.error('[AuthService] Insert failed:', {
+              errorCode: insertError.code,
+              errorMessage: insertError.message,
+              errorDetails: insertError.details,
+              errorHint: insertError.hint,
+              fullError: JSON.stringify(insertError, null, 2)
+            });
+            
+            // If username conflict on insert, don't retry
+            if (insertError.code === '23505' && insertError.message?.includes('username')) {
+              return { success: false, error: 'Username is already taken. Please choose another.' };
+            }
+            
+            // If RLS policy violation on insert
+            if (insertError.code === '42501' || insertError.message?.includes('policy') || insertError.message?.includes('permission denied')) {
+              console.error('[AuthService] RLS policy violation on insert:', {
+                code: insertError.code,
+                message: insertError.message,
+                hint: 'This suggests auth.uid() might not match the user id, or RLS policy is blocking the insert'
+              });
+            }
+            
+            // Other insert errors - continue to retry
+            lastError = insertError;
+          }
         }
+        
+        // If all attempts failed, return error
+        if (!profileUpdated) {
+          console.error('[AuthService] Failed to update/create profile after all retries:', lastError);
+          return { 
+            success: false, 
+            error: lastError?.message || 'Failed to create profile. Please try again.' 
+          };
+        }
+
 
         // Always send verification code for new signups
         console.log('[AuthService] Sending email verification code for new signup...');
@@ -163,10 +298,10 @@ class AuthService {
           };
         } else {
           console.warn('[AuthService] Failed to send verification code, but continuing with signup');
-          return { 
-            success: true, 
+        return { 
+          success: true, 
             requiresVerification: true 
-          };
+        };
         }
       }
 
@@ -431,7 +566,7 @@ class AuthService {
       if (!updateResult.success) {
         return { success: false, error: updateResult.error || 'Failed to update password' };
       }
-
+      
       return { success: true };
     } catch (error: any) {
       console.error('[AuthService] Update password after code verification error:', error);
@@ -830,6 +965,7 @@ class AuthService {
   isAuthenticated(): boolean {
     return this.currentUser !== null;
   }
+
 }
 
 export const authService = new AuthService();

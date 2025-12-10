@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Black background -->
+    <item android:drawable="@android:color/black" />
+    
+    <!-- Gym Army Logo at bottom with margin -->
+    <item
+        android:drawable="@drawable/gym_army_logo_inset"
+        android:gravity="bottom|center_horizontal" />
+</layer-list>
+

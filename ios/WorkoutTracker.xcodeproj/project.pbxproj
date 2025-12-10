@@ -10,16 +10,17 @@
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
 		709C5F0422CEBE6DFE01643D /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
-		9527880910E3FEE19271C36F /* libPods-WorkoutTracker.a in Frameworks */ = {isa = PBXBuildFile; fileRef = E7ACDFC5AC6233A32EF5D4B9 /* libPods-WorkoutTracker.a */; };
-		DD04F0D82ECD827000BFFCEE /* RNCameraViewManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0D72ECD827000BFFCEE /* RNCameraViewManager.swift */; };
-		DD04F0DA2ECD82A100BFFCEE /* RNCameraViewManager.m in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0D92ECD82A100BFFCEE /* RNCameraViewManager.m */; };
-		DD04F0DD2ECD835E00BFFCEE /* RNCameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0DC2ECD835E00BFFCEE /* RNCameraView.swift */; };
-		DD04F0DE2ECD845E00BFFCEE /* RNMediaPipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0DF2ECD845E00BFFCEE /* RNMediaPipe.swift */; };
-		DD04F0E02ECD845F00BFFCEE /* RNMediaPipe.m in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0E12ECD845F00BFFCEE /* RNMediaPipe.m */; };
+		DD04F0D82ECD827000BFFCEE /* WorkoutTracker/RNCameraViewManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0D72ECD827000BFFCEE /* WorkoutTracker/RNCameraViewManager.swift */; };
+		DD04F0DA2ECD82A100BFFCEE /* WorkoutTracker/RNCameraViewManager.m in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0D92ECD82A100BFFCEE /* WorkoutTracker/RNCameraViewManager.m */; };
+		DD04F0DD2ECD835E00BFFCEE /* WorkoutTracker/RNCameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0DC2ECD835E00BFFCEE /* WorkoutTracker/RNCameraView.swift */; };
+		DD04F0DE2ECD845E00BFFCEE /* WorkoutTracker/RNMediaPipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0DF2ECD845E00BFFCEE /* WorkoutTracker/RNMediaPipe.swift */; };
+		DD04F0E02ECD845F00BFFCEE /* WorkoutTracker/RNMediaPipe.m in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0E12ECD845F00BFFCEE /* WorkoutTracker/RNMediaPipe.m */; };
 		DD2777932ECFD0ED0043C730 /* pose_landmarker_full.task in Resources */ = {isa = PBXBuildFile; fileRef = DD2777922ECFD0ED0043C730 /* pose_landmarker_full.task */; };
 		DD2777952ECFD0FF0043C730 /* pose_landmarker_lite.task in Resources */ = {isa = PBXBuildFile; fileRef = DD2777942ECFD0FF0043C730 /* pose_landmarker_lite.task */; };
 		DD2777972ECFE47D0043C730 /* AppDelegate.mm in Sources */ = {isa = PBXBuildFile; fileRef = DD2777962ECFE4780043C730 /* AppDelegate.mm */; };
 		DD27779A2ECFE9100043C730 /* main in Sources */ = {isa = PBXBuildFile; fileRef = DD2777992ECFE9030043C730 /* main */; };
+		DD7354EE2EE8DCCC00D82CB0 /* victory.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = DD7354ED2EE8CE2B00D82CB0 /* victory.mp3 */; };
+		E9A7566105ED0B6B8585D0EC /* libPods-WorkoutTracker.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 2C4FF112F37942CC1B8A48FE /* libPods-WorkoutTracker.a */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -27,21 +28,23 @@
 		13B07FB51A68108700A75B9A /* Images.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Images.xcassets; path = WorkoutTracker/Images.xcassets; sourceTree = "<group>"; };
 		13B07FB61A68108700A75B9A /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = Info.plist; path = WorkoutTracker/Info.plist; sourceTree = "<group>"; };
 		13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = PrivacyInfo.xcprivacy; path = WorkoutTracker/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
-		4F7B8AED1504948350450071 /* Pods-WorkoutTracker.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-WorkoutTracker.debug.xcconfig"; path = "Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker.debug.xcconfig"; sourceTree = "<group>"; };
+		18E3DA6897AED117DB617653 /* Pods-WorkoutTracker.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-WorkoutTracker.release.xcconfig"; path = "Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker.release.xcconfig"; sourceTree = "<group>"; };
+		2C4FF112F37942CC1B8A48FE /* libPods-WorkoutTracker.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-WorkoutTracker.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = WorkoutTracker/LaunchScreen.storyboard; sourceTree = "<group>"; };
-		8A909269B0E3B2170FE0C8FF /* Pods-WorkoutTracker.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-WorkoutTracker.release.xcconfig"; path = "Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker.release.xcconfig"; sourceTree = "<group>"; };
-		DD04F0D72ECD827000BFFCEE /* RNCameraViewManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutTracker/RNCameraViewManager.swift; sourceTree = "<group>"; };
-		DD04F0D92ECD82A100BFFCEE /* RNCameraViewManager.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WorkoutTracker/RNCameraViewManager.m; sourceTree = "<group>"; };
-		DD04F0DB2ECD82A600BFFCEE /* WorkoutTracker-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "WorkoutTracker/WorkoutTracker-Bridging-Header.h"; sourceTree = "<group>"; };
-		DD04F0DC2ECD835E00BFFCEE /* RNCameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutTracker/RNCameraView.swift; sourceTree = "<group>"; };
-		DD04F0DF2ECD845E00BFFCEE /* RNMediaPipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutTracker/RNMediaPipe.swift; sourceTree = "<group>"; };
-		DD04F0E12ECD845F00BFFCEE /* RNMediaPipe.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WorkoutTracker/RNMediaPipe.m; sourceTree = "<group>"; };
+		AC03832FED5E22467A1C4094 /* Pods-WorkoutTracker.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-WorkoutTracker.debug.xcconfig"; path = "Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker.debug.xcconfig"; sourceTree = "<group>"; };
+		DD04F0D72ECD827000BFFCEE /* WorkoutTracker/RNCameraViewManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutTracker/RNCameraViewManager.swift; sourceTree = "<group>"; };
+		DD04F0D92ECD82A100BFFCEE /* WorkoutTracker/RNCameraViewManager.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WorkoutTracker/RNCameraViewManager.m; sourceTree = "<group>"; };
+		DD04F0DB2ECD82A600BFFCEE /* WorkoutTracker/WorkoutTracker-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "WorkoutTracker/WorkoutTracker-Bridging-Header.h"; sourceTree = "<group>"; };
+		DD04F0DC2ECD835E00BFFCEE /* WorkoutTracker/RNCameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutTracker/RNCameraView.swift; sourceTree = "<group>"; };
+		DD04F0DF2ECD845E00BFFCEE /* WorkoutTracker/RNMediaPipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutTracker/RNMediaPipe.swift; sourceTree = "<group>"; };
+		DD04F0E12ECD845F00BFFCEE /* WorkoutTracker/RNMediaPipe.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WorkoutTracker/RNMediaPipe.m; sourceTree = "<group>"; };
+		DD0C9D012EE65F1800A62DC8 /* WorkoutTracker.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = WorkoutTracker.entitlements; path = WorkoutTracker/WorkoutTracker.entitlements; sourceTree = "<group>"; };
 		DD2777922ECFD0ED0043C730 /* pose_landmarker_full.task */ = {isa = PBXFileReference; lastKnownFileType = file; path = pose_landmarker_full.task; sourceTree = "<group>"; };
 		DD2777942ECFD0FF0043C730 /* pose_landmarker_lite.task */ = {isa = PBXFileReference; lastKnownFileType = file; path = pose_landmarker_lite.task; sourceTree = "<group>"; };
 		DD2777962ECFE4780043C730 /* AppDelegate.mm */ = {isa = PBXFileReference; explicitFileType = sourcecode.c.objc; path = AppDelegate.mm; sourceTree = "<group>"; };
 		DD2777982ECFE62A0043C730 /* AppDelegate.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = AppDelegate.h; sourceTree = "<group>"; };
 		DD2777992ECFE9030043C730 /* main */ = {isa = PBXFileReference; explicitFileType = sourcecode.c.objc; path = main; sourceTree = "<group>"; };
-		E7ACDFC5AC6233A32EF5D4B9 /* libPods-WorkoutTracker.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-WorkoutTracker.a"; sourceTree = BUILT_PRODUCTS_DIR; };
+		DD7354ED2EE8CE2B00D82CB0 /* victory.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = victory.mp3; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
@@ -50,7 +53,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				9527880910E3FEE19271C36F /* libPods-WorkoutTracker.a in Frameworks */,
+				E9A7566105ED0B6B8585D0EC /* libPods-WorkoutTracker.a in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -60,6 +63,7 @@
 		13B07FAE1A68108700A75B9A /* WorkoutTracker */ = {
 			isa = PBXGroup;
 			children = (
+				DD0C9D012EE65F1800A62DC8 /* WorkoutTracker.entitlements */,
 				DD2777992ECFE9030043C730 /* main */,
 				DD2777982ECFE62A0043C730 /* AppDelegate.h */,
 				DD2777962ECFE4780043C730 /* AppDelegate.mm */,
@@ -67,12 +71,13 @@
 				13B07FB61A68108700A75B9A /* Info.plist */,
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
 				13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */,
-				DD04F0D72ECD827000BFFCEE /* RNCameraViewManager.swift */,
-				DD04F0D92ECD82A100BFFCEE /* RNCameraViewManager.m */,
-				DD04F0DC2ECD835E00BFFCEE /* RNCameraView.swift */,
-				DD04F0DF2ECD845E00BFFCEE /* RNMediaPipe.swift */,
-				DD04F0E12ECD845F00BFFCEE /* RNMediaPipe.m */,
-				DD04F0DB2ECD82A600BFFCEE /* WorkoutTracker-Bridging-Header.h */,
+				DD04F0D72ECD827000BFFCEE /* WorkoutTracker/RNCameraViewManager.swift */,
+				DD04F0D92ECD82A100BFFCEE /* WorkoutTracker/RNCameraViewManager.m */,
+				DD04F0DC2ECD835E00BFFCEE /* WorkoutTracker/RNCameraView.swift */,
+				DD04F0DF2ECD845E00BFFCEE /* WorkoutTracker/RNMediaPipe.swift */,
+				DD04F0E12ECD845F00BFFCEE /* WorkoutTracker/RNMediaPipe.m */,
+				DD04F0DB2ECD82A600BFFCEE /* WorkoutTracker/WorkoutTracker-Bridging-Header.h */,
+				DD7354ED2EE8CE2B00D82CB0 /* victory.mp3 */,
 			);
 			name = WorkoutTracker;
 			sourceTree = "<group>";
@@ -81,7 +86,7 @@
 			isa = PBXGroup;
 			children = (
 				ED297162215061F000B7C4FE /* JavaScriptCore.framework */,
-				E7ACDFC5AC6233A32EF5D4B9 /* libPods-WorkoutTracker.a */,
+				2C4FF112F37942CC1B8A48FE /* libPods-WorkoutTracker.a */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -119,8 +124,8 @@
 		BBD78D7AC51CEA395F1C20DB /* Pods */ = {
 			isa = PBXGroup;
 			children = (
-				4F7B8AED1504948350450071 /* Pods-WorkoutTracker.debug.xcconfig */,
-				8A909269B0E3B2170FE0C8FF /* Pods-WorkoutTracker.release.xcconfig */,
+				AC03832FED5E22467A1C4094 /* Pods-WorkoutTracker.debug.xcconfig */,
+				18E3DA6897AED117DB617653 /* Pods-WorkoutTracker.release.xcconfig */,
 			);
 			path = Pods;
 			sourceTree = "<group>";
@@ -141,13 +146,13 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 13B07F931A680F5B00A75B9A /* Build configuration list for PBXNativeTarget "WorkoutTracker" */;
 			buildPhases = (
-				3863E4FBBCD56D6BED174897 /* [CP] Check Pods Manifest.lock */,
+				D9253B7F14491E5B894189A9 /* [CP] Check Pods Manifest.lock */,
 				13B07F871A680F5B00A75B9A /* Sources */,
 				13B07F8C1A680F5B00A75B9A /* Frameworks */,
 				13B07F8E1A680F5B00A75B9A /* Resources */,
 				00DD1BFF1BD5951E006B06BC /* Bundle React Native code and images */,
-				BB686F945AD2A13A4BE9ABD0 /* [CP] Embed Pods Frameworks */,
-				462FC3792FC7574B940F8D43 /* [CP] Copy Pods Resources */,
+				6127BEE13B0EAE4A92EFB4FF /* [CP] Embed Pods Frameworks */,
+				8E8B36FC2858A30EAEE525E6 /* [CP] Copy Pods Resources */,
 			);
 			buildRules = (
 			);
@@ -194,6 +199,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				DD7354EE2EE8DCCC00D82CB0 /* victory.mp3 in Resources */,
 				81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */,
 				DD2777932ECFD0ED0043C730 /* pose_landmarker_full.task in Resources */,
 				DD2777952ECFD0FF0043C730 /* pose_landmarker_lite.task in Resources */,
@@ -222,7 +228,49 @@
 			shellPath = /bin/sh;
 			shellScript = "set -e\n\nWITH_ENVIRONMENT=\"$REACT_NATIVE_PATH/scripts/xcode/with-environment.sh\"\nREACT_NATIVE_XCODE=\"$REACT_NATIVE_PATH/scripts/react-native-xcode.sh\"\n\n/bin/sh -c \"$WITH_ENVIRONMENT $REACT_NATIVE_XCODE\"\n";
 		};
-		3863E4FBBCD56D6BED174897 /* [CP] Check Pods Manifest.lock */ = {
+		6127BEE13B0EAE4A92EFB4FF /* [CP] Embed Pods Frameworks */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker-frameworks-${CONFIGURATION}-input-files.xcfilelist",
+			);
+			inputPaths = (
+			);
+			name = "[CP] Embed Pods Frameworks";
+			outputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker-frameworks-${CONFIGURATION}-output-files.xcfilelist",
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker-frameworks.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		8E8B36FC2858A30EAEE525E6 /* [CP] Copy Pods Resources */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker-resources-${CONFIGURATION}-input-files.xcfilelist",
+			);
+			inputPaths = (
+			);
+			name = "[CP] Copy Pods Resources";
+			outputFileListPaths = (
+				"${PODS_ROOT}/Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker-resources-${CONFIGURATION}-output-files.xcfilelist",
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker-resources.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+		D9253B7F14491E5B894189A9 /* [CP] Check Pods Manifest.lock */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -244,40 +292,6 @@
 			shellScript = "diff \"${PODS_PODFILE_DIR_PATH}/Podfile.lock\" \"${PODS_ROOT}/Manifest.lock\" > /dev/null\nif [ $? != 0 ] ; then\n    # print error to STDERR\n    echo \"error: The sandbox is not in sync with the Podfile.lock. Run 'pod install' or update your CocoaPods installation.\" >&2\n    exit 1\nfi\n# This output is used by Xcode 'outputs' to avoid re-running this script phase.\necho \"SUCCESS\" > \"${SCRIPT_OUTPUT_FILE_0}\"\n";
 			showEnvVarsInLog = 0;
 		};
-		462FC3792FC7574B940F8D43 /* [CP] Copy Pods Resources */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker-resources-${CONFIGURATION}-input-files.xcfilelist",
-			);
-			name = "[CP] Copy Pods Resources";
-			outputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker-resources-${CONFIGURATION}-output-files.xcfilelist",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker-resources.sh\"\n";
-			showEnvVarsInLog = 0;
-		};
-		BB686F945AD2A13A4BE9ABD0 /* [CP] Embed Pods Frameworks */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker-frameworks-${CONFIGURATION}-input-files.xcfilelist",
-			);
-			name = "[CP] Embed Pods Frameworks";
-			outputFileListPaths = (
-				"${PODS_ROOT}/Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker-frameworks-${CONFIGURATION}-output-files.xcfilelist",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "\"${PODS_ROOT}/Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker-frameworks.sh\"\n";
-			showEnvVarsInLog = 0;
-		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -285,13 +299,13 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				DD04F0DD2ECD835E00BFFCEE /* RNCameraView.swift in Sources */,
+				DD04F0DD2ECD835E00BFFCEE /* WorkoutTracker/RNCameraView.swift in Sources */,
 				DD2777972ECFE47D0043C730 /* AppDelegate.mm in Sources */,
 				DD27779A2ECFE9100043C730 /* main in Sources */,
-				DD04F0DA2ECD82A100BFFCEE /* RNCameraViewManager.m in Sources */,
-				DD04F0D82ECD827000BFFCEE /* RNCameraViewManager.swift in Sources */,
-				DD04F0DE2ECD845E00BFFCEE /* RNMediaPipe.swift in Sources */,
-				DD04F0E02ECD845F00BFFCEE /* RNMediaPipe.m in Sources */,
+				DD04F0DA2ECD82A100BFFCEE /* WorkoutTracker/RNCameraViewManager.m in Sources */,
+				DD04F0D82ECD827000BFFCEE /* WorkoutTracker/RNCameraViewManager.swift in Sources */,
+				DD04F0DE2ECD845E00BFFCEE /* WorkoutTracker/RNMediaPipe.swift in Sources */,
+				DD04F0E02ECD845F00BFFCEE /* WorkoutTracker/RNMediaPipe.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -300,12 +314,13 @@
 /* Begin XCBuildConfiguration section */
 		13B07F941A680F5B00A75B9A /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 4F7B8AED1504948350450071 /* Pods-WorkoutTracker.debug.xcconfig */;
+			baseConfigurationReference = AC03832FED5E22467A1C4094 /* Pods-WorkoutTracker.debug.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = WorkoutTracker/WorkoutTracker.entitlements;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = BAUPK6G6H5;
+				DEVELOPMENT_TEAM = HN7Y4X9XDF;
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = WorkoutTracker/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
@@ -330,12 +345,13 @@
 		};
 		13B07F951A680F5B00A75B9A /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 8A909269B0E3B2170FE0C8FF /* Pods-WorkoutTracker.release.xcconfig */;
+			baseConfigurationReference = 18E3DA6897AED117DB617653 /* Pods-WorkoutTracker.release.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_ENTITLEMENTS = WorkoutTracker/WorkoutTracker.entitlements;
 				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = BAUPK6G6H5;
+				DEVELOPMENT_TEAM = HN7Y4X9XDF;
 				INFOPLIST_FILE = WorkoutTracker/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.1;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -429,10 +445,7 @@
 					"-DFOLLY_CFG_NO_COROUTINES=1",
 					"-DFOLLY_HAVE_CLOCK_GETTIME=1",
 				);
-				OTHER_LDFLAGS = (
-					"$(inherited)",
-					" ",
-				);
+				OTHER_LDFLAGS = "$(inherited)  ";
 				REACT_NATIVE_PATH = "${PODS_ROOT}/../../node_modules/react-native";
 				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG";
@@ -505,10 +518,7 @@
 					"-DFOLLY_CFG_NO_COROUTINES=1",
 					"-DFOLLY_HAVE_CLOCK_GETTIME=1",
 				);
-				OTHER_LDFLAGS = (
-					"$(inherited)",
-					" ",
-				);
+				OTHER_LDFLAGS = "$(inherited)  ";
 				REACT_NATIVE_PATH = "${PODS_ROOT}/../../node_modules/react-native";
 				SDKROOT = iphoneos;
 				USE_HERMES = true;

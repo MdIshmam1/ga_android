@@ -4,6 +4,7 @@ import {
   Text,
   StyleSheet,
   Dimensions,
+  Image,
 } from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { UI_COLORS } from '../../utils/constants';
@@ -41,11 +42,15 @@ const PushupPlacementDiagram: React.FC = () => (
       </View>
       <Text style={styles.phoneLabel}>Phone</Text>
     </View>
+    <View style={styles.pushupInstructionIndicator}>
+      <Text style={styles.pushupInstructionText}>Side profile facing the camera</Text>
+    </View>
     <View style={styles.pushupFigure}>
-      <View style={styles.figureHead} />
-      <View style={styles.pushupBody} />
-      <View style={styles.pushupArm} />
-      <View style={styles.pushupLegs} />
+      <Image 
+        source={require('../../assets/images/pushup-stick-figure.png')}
+        style={styles.pushupFigureImage}
+        resizeMode="contain"
+      />
       <Text style={styles.figureLabel}>You</Text>
     </View>
     <View style={styles.distanceIndicator}>
@@ -67,15 +72,16 @@ const SquatPlacementDiagram: React.FC = () => (
       </View>
       <Text style={styles.phoneLabel}>Phone</Text>
     </View>
-    <View style={styles.squatFigure}>
-      <View style={styles.figureHead} />
-      <View style={styles.standingBody} />
-      <View style={styles.standingLegs} />
-      <Text style={styles.figureLabel}>You</Text>
-    </View>
     <View style={styles.angleIndicator}>
-      <Text style={styles.angleText}>45°</Text>
-      <View style={styles.angleLine} />
+      <Text style={styles.angleInstructionText}>Rotate 45° away from the camera</Text>
+    </View>
+    <View style={styles.squatFigure}>
+      <Image 
+        source={require('../../assets/images/squat-stick-figure.png')}
+        style={styles.squatFigureImage}
+        resizeMode="contain"
+      />
+      <Text style={styles.figureLabel}>You</Text>
     </View>
     <View style={[styles.distanceIndicator, styles.distanceIndicatorSquat]}>
       <View style={styles.distanceLine} />
@@ -100,11 +106,13 @@ const PhonePlacementSlide: React.FC<PhonePlacementSlideProps> = ({ exerciseType 
             {isPushups ? 'Push-ups' : 'Squats'}
           </Text>
         </View>
-        <Text style={styles.title}>Phone Placement</Text>
+        <Text style={styles.title}>
+          {isPushups ? 'Push-Ups Phone Placement' : 'Squats Phone Placement'}
+        </Text>
         <Text style={styles.subtitle}>
           {isPushups 
-            ? 'Position your phone to the side for the best tracking accuracy'
-            : 'Position your phone at an angle in front of you'
+            ? 'Position your phone sideways (landscape) and in selfie mode, so that you can see yourself on your screen. Record with your side profile facing the camera.'
+            : 'Place your phone upright (portrait) and in selfie mode, so that you can see yourself on your screen'
           }
         </Text>
       </View>
@@ -116,15 +124,15 @@ const PhonePlacementSlide: React.FC<PhonePlacementSlideProps> = ({ exerciseType 
         <View style={styles.tipsList}>
           {isPushups ? (
             <>
-              <TipItem icon="phone-landscape-outline" text="Phone on its side, on the ground" />
-              <TipItem icon="resize-outline" text="Lean against a wall or stable object" />
+              <TipItem icon="phone-landscape-outline" text="Phone on its side, on the ground, leaning against a wall" />
+              <TipItem icon="resize-outline" text="Do push ups with your side profile facing the camera" />
               <TipItem icon="sunny-outline" text="Make sure there's good lighting" />
               <TipItem icon="eye-outline" text="Your full body should be visible" />
             </>
           ) : (
             <>
               <TipItem icon="phone-portrait-outline" text="Phone upright, leaning against wall" />
-              <TipItem icon="navigate-outline" text="Stand at a 45° angle to camera" />
+              <TipItem icon="navigate-outline" text="Stand in front of the camera, and rotate your body 45° (half way between a front view and side view)." />
               <TipItem icon="expand-outline" text="Step back ~6 feet from phone" />
               <TipItem icon="eye-outline" text="Full body from head to feet visible" />
             </>
@@ -212,6 +220,8 @@ const styles = StyleSheet.create({
     left: -8,
     fontSize: 10,
     color: '#999',
+    minWidth: 40,
+    textAlign: 'left',
   },
   phoneOnGround: {
     position: 'absolute',
@@ -246,11 +256,27 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  pushupInstructionIndicator: {
+    position: 'absolute',
+    right: 40,
+    bottom: 140,
+    alignItems: 'center',
+  },
+  pushupInstructionText: {
+    fontSize: 11,
+    fontWeight: '500',
+    color: UI_COLORS.DARK,
+    opacity: 0.8,
+  },
   pushupFigure: {
     position: 'absolute',
     right: 40,
     bottom: 50,
     alignItems: 'center',
+  },
+  pushupFigureImage: {
+    width: 120,
+    height: 60,
   },
   squatFigure: {
     position: 'absolute',
@@ -258,39 +284,42 @@ const styles = StyleSheet.create({
     bottom: 42,
     alignItems: 'center',
   },
+  squatFigureImage: {
+    width: 80,
+    height: 100,
+  },
   figureHead: {
     width: 20,
     height: 20,
     borderRadius: 10,
     backgroundColor: UI_COLORS.PRIMARY,
-    marginBottom: 4,
   },
   pushupBody: {
-    width: 60,
+    width: 70,
     height: 8,
     backgroundColor: UI_COLORS.PRIMARY,
     borderRadius: 4,
     position: 'absolute',
-    top: 22,
-    left: -20,
+    top: 18,
+    left: 10,
   },
   pushupArm: {
     width: 6,
-    height: 20,
+    height: 22,
     backgroundColor: UI_COLORS.PRIMARY,
     borderRadius: 3,
     position: 'absolute',
-    top: 28,
-    left: -18,
+    top: 26,
+    left: 12,
   },
   pushupLegs: {
-    width: 50,
+    width: 60,
     height: 6,
     backgroundColor: UI_COLORS.PRIMARY,
     borderRadius: 3,
     position: 'absolute',
-    top: 22,
-    right: -30,
+    top: 18,
+    left: 80,
   },
   standingBody: {
     width: 8,
@@ -333,19 +362,29 @@ const styles = StyleSheet.create({
   },
   angleIndicator: {
     position: 'absolute',
-    bottom: 100,
+    bottom: 160,
     left: width * 0.35,
     alignItems: 'center',
+  },
+  angleInstructionText: {
+    fontSize: 11,
+    fontWeight: '500',
+    color: UI_COLORS.DARK,
+    marginBottom: 4,
+    opacity: 0.8,
   },
   angleText: {
     fontSize: 14,
     fontWeight: '600',
     color: UI_COLORS.PRIMARY,
   },
-  angleLine: {
+  angleArc: {
     width: 40,
-    height: 1,
-    backgroundColor: UI_COLORS.PRIMARY,
+    height: 40,
+    borderTopWidth: 2,
+    borderRightWidth: 2,
+    borderTopRightRadius: 40,
+    borderColor: UI_COLORS.PRIMARY,
     marginTop: 4,
     transform: [{ rotate: '-45deg' }],
   },

@@ -11,6 +11,7 @@ import {
   Platform,
 } from 'react-native';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import Orientation from 'react-native-orientation-locker';
 import NativeCameraView, { NativeCameraViewRef } from '../components/NativeCameraView';
 import MediaPipeModule from '../native/MediaPipeModule';
 import SVGPoseOverlay from '../components/SVGPoseOverlay';
@@ -20,10 +21,29 @@ import { PoseLandmarkType } from '../types/pose';
 import { ExerciseManager } from '../services/ExerciseManager';
 import { supabaseWorkoutService } from '../services/SupabaseWorkoutService';
 import { transformLandmarksForOrientation } from '../utils/poseUtils';
+import AchievementCelebrationModal from '../components/AchievementCelebrationModal';
+import { achievementService, AchievementResult } from '../services/AchievementService';
+import { voiceService } from '../services/VoiceService';
+import { tutorialService } from '../services/TutorialService';
+import Ionicons from 'react-native-vector-icons/Ionicons';
 
 const { width: screenWidth, height: screenHeight } = Dimensions.get('window');
 
-const CameraScreen: React.FC = () => {
+interface CameraScreenProps {
+  tutorialMode?: boolean;
+  onSquatRepsChange?: (count: number) => void;
+  onPushupRepsChange?: (count: number) => void;
+  autoStartRecording?: boolean;
+  shouldStop?: boolean; // When true, stops recording and camera
+}
+
+const CameraScreen: React.FC<CameraScreenProps> = ({
+  tutorialMode = false,
+  onSquatRepsChange,
+  onPushupRepsChange,
+  autoStartRecording = false,
+  shouldStop = false,
+}) => {
   const navigation = useNavigation();
   const cameraRef = useRef<NativeCameraViewRef>(null);
 
@@ -46,32 +66,97 @@ const CameraScreen: React.FC = () => {
   const [isProperStance, setIsProperStance] = useState(false);
   const [stanceStatus, setStanceStatus] = useState<string>('WAITING_FOR_STANCE');
   const [stanceMessage, setStanceMessage] = useState<string | null>(null);
+  
+  // Achievement celebration state
+  const [showCelebration, setShowCelebration] = useState(false);
+  const [currentAchievement, setCurrentAchievement] = useState<AchievementResult | null>(null);
+  const [pendingAchievements, setPendingAchievements] = useState<AchievementResult[]>([]);
+  
+  // Session-wide rep counters (persist across exercise changes)
+  const [sessionSquatReps, setSessionSquatReps] = useState<number>(0);
+  const [sessionPushupReps, setSessionPushupReps] = useState<number>(0);
+  
+  // Refs for real-time rep tracking (no stale closures in processLandmarks)
+  const sessionSquatRepsRef = useRef<number>(0);
+  const sessionPushupRepsRef = useRef<number>(0);
+  const isRecordingRef = useRef<boolean>(false);
+  
+  // Refs to track previous values for conditional state updates (reduce unnecessary renders)
+  const prevStanceStatusRef = useRef<string>('WAITING_FOR_STANCE');
+  const prevIsProperStanceRef = useRef<boolean>(false);
+  const prevDetectedExerciseRef = useRef<string>('None');
+  const prevExercisePhaseRef = useRef<string>('rest');
+  
+  // Voice toggle state
+  const [voiceEnabled, setVoiceEnabled] = useState<boolean>(true);
 
   useEffect(() => {
+    // Initialize voice service
+    voiceService.initialize()
+      .then(() => {
+        console.log('[CameraScreen] Voice service initialized');
+        // Load voice enabled state
+        const isEnabled = voiceService.isVoiceEnabled();
+        setVoiceEnabled(isEnabled);
+        console.log('[CameraScreen] Voice enabled:', isEnabled);
+      })
+      .catch((error) => {
+        console.error('[CameraScreen] Error initializing voice service:', error);
+        // Still set voice enabled state even if initialization fails
+        setVoiceEnabled(voiceService.isVoiceEnabled());
+      });
+    
     // Start camera when component mounts
     cameraRef.current?.startCamera();
-    // Initialize and reset workout session when camera starts
-    supabaseWorkoutService.initialize().then(() => {
-      supabaseWorkoutService.resetSession();
-    });
+    
+    // In tutorial mode, switch to selfie camera and auto-select squat immediately
+    if (tutorialMode) {
+      // Remove delay - set exercise immediately to start calibration early
+      cameraRef.current?.flipCamera();
+      const squatExercise = EXERCISES.find(e => e.id === 'squat');
+      if (squatExercise) {
+        setCurrentExerciseId(squatExercise.id);
+      }
+    }
+    
+    // Initialize workout service if not already initialized
+    // In tutorial mode, this will be initialized by FirstWorkoutTutorialScreen
+    if (!tutorialMode) {
+      supabaseWorkoutService.initialize().then(() => {
+        supabaseWorkoutService.resetSession();
+      }).catch((error) => {
+        console.error('[CameraScreen] Error initializing workout service:', error);
+      });
+    }
+    
+    // Initialize session rep counters
+    setSessionSquatReps(0);
+    setSessionPushupReps(0);
 
     return () => {
       // Stop camera when component unmounts
       cameraRef.current?.stopCamera();
-      // End workout session when leaving camera
-      supabaseWorkoutService.endWorkoutSession();
+      // End workout session when leaving camera (only for authenticated users)
+      if (!tutorialMode) {
+        supabaseWorkoutService.endWorkoutSession();
+      }
+      // Reset session rep counters
+      setSessionSquatReps(0);
+      setSessionPushupReps(0);
+      // Stop any ongoing speech
+      voiceService.stop();
     };
-  }, []);
+  }, [tutorialMode]);
 
   // Allow orientation changes when camera screen is focused
-  // Note: Info.plist already supports all orientations, so the app will rotate
-  // Other screens will naturally stay in their preferred orientation
   useFocusEffect(
     React.useCallback(() => {
-      // Camera screen is focused - allow all orientations
-      // The native camera view will handle orientation changes
+      // Camera screen is focused - unlock orientation to allow landscape
+      Orientation.unlockAllOrientations();
+      
       return () => {
-        // Camera screen is unfocused - orientation will be handled by other screens
+        // Camera screen is unfocused - lock back to portrait
+        Orientation.lockToPortrait();
       };
     }, [])
   );
@@ -134,14 +219,27 @@ const CameraScreen: React.FC = () => {
         message = null;
       }
       
-      setIsProperStance(properStance);
-      setStanceStatus(status);
+      // Only update state if values actually changed (reduce unnecessary re-renders)
+      if (prevIsProperStanceRef.current !== properStance) {
+        prevIsProperStanceRef.current = properStance;
+        setIsProperStance(properStance);
+      }
+      if (prevStanceStatusRef.current !== status) {
+        prevStanceStatusRef.current = status;
+        setStanceStatus(status);
+      }
+      // stanceMessage can always update since it's less frequent
       setStanceMessage(message);
       
-      // Update detected exercise
+      // Update detected exercise (only when changed)
       if (detectionResult.detectedExercise) {
         const exerciseId = detectionResult.detectedExercise.id;
-        setDetectedExercise(detectionResult.detectedExercise.name);
+        const exerciseName = detectionResult.detectedExercise.name;
+        
+        if (prevDetectedExerciseRef.current !== exerciseName) {
+          prevDetectedExerciseRef.current = exerciseName;
+          setDetectedExercise(exerciseName);
+        }
         setExerciseConfidence(Math.round(detectionResult.confidence * 100));
         
         // Track exercise changes
@@ -149,36 +247,91 @@ const CameraScreen: React.FC = () => {
           setCurrentExerciseId(exerciseId);
         }
       } else {
-        setDetectedExercise('None');
+        if (prevDetectedExerciseRef.current !== 'None') {
+          prevDetectedExerciseRef.current = 'None';
+          setDetectedExercise('None');
+        }
         setExerciseConfidence(0);
-        setCurrentExerciseId(null);
+        if (currentExerciseId !== null) {
+          setCurrentExerciseId(null);
+        }
       }
       
       // Update rep count and record workouts
+      // IMPORTANT: Only count reps when recording is active (allows calibration during countdown)
+      // Use ref to avoid stale closure issues (isRecording state may be stale in this callback)
       const prevRepCount = repCount;
-      setRepCount(detectionResult.repCount);
-      setPreviousRepCount(prevRepCount);
+      if (isRecordingRef.current) {
+        setRepCount(detectionResult.repCount);
+        setPreviousRepCount(prevRepCount);
+      } else {
+        // During countdown/pre-recording: allow calibration but don't count reps yet
+        // This ensures calibration is complete by the time recording starts
+        setRepCount(0);
+        setPreviousRepCount(0);
+      }
       
       // Record workout when rep count increases (or time increases for plank)
-      if (detectionResult.detectedExercise) {
+      // Only process rep increments when recording is active (use ref to avoid stale closure)
+      if (detectionResult.detectedExercise && isRecordingRef.current) {
         const exerciseId = detectionResult.detectedExercise.id;
         const exerciseName = detectionResult.detectedExercise.name;
         
         // Record rep increment when rep count increases
         if (detectionResult.repCount > prevRepCount) {
-          supabaseWorkoutService.recordRep(
-            exerciseId,
-            exerciseName,
-            detectionResult.repCount,
-            prevRepCount,
-            now
-          );
+          // Only record to Supabase if NOT in tutorial mode (tutorial mode is demo only, no saving)
+          if (!tutorialMode) {
+            supabaseWorkoutService.recordRep(
+              exerciseId,
+              exerciseName,
+              detectionResult.repCount,
+              prevRepCount,
+              now
+            );
+          }
           console.log(`🎉 [CameraScreen] Rep count updated: ${prevRepCount} → ${detectionResult.repCount}`);
+          
+          // Update session-wide counters (persist across exercise changes)
+          // Use refs for immediate access, state for UI updates
+          if (exerciseId === 'squat') {
+            // Update ref immediately (no stale closure issues)
+            sessionSquatRepsRef.current += 1;
+            const newCount = sessionSquatRepsRef.current;
+            
+            // Update state for UI
+            setSessionSquatReps(newCount);
+            
+            // Defer parent callback to avoid setState during render warning
+            if (tutorialMode && onSquatRepsChange) {
+              setTimeout(() => onSquatRepsChange(newCount), 0);
+            }
+            
+            // TTS is fire-and-forget (non-blocking), no need for requestAnimationFrame
+            voiceService.speakRepCount(newCount, 'squat');
+          } else if (exerciseId === 'pushup') {
+            // Update ref immediately (no stale closure issues)
+            sessionPushupRepsRef.current += 1;
+            const newCount = sessionPushupRepsRef.current;
+            
+            // Update state for UI
+            setSessionPushupReps(newCount);
+            
+            // Defer parent callback to avoid setState during render warning
+            if (tutorialMode && onPushupRepsChange) {
+              setTimeout(() => onPushupRepsChange(newCount), 0);
+            }
+            
+            // TTS is fire-and-forget (non-blocking), no need for requestAnimationFrame
+            voiceService.speakRepCount(newCount, 'pushup');
+          }
         }
       }
       
-      // Update phase for debugging
-      setExercisePhase(detectionResult.phase);
+      // Update phase for debugging (only when changed)
+      if (prevExercisePhaseRef.current !== detectionResult.phase) {
+        prevExercisePhaseRef.current = detectionResult.phase;
+        setExercisePhase(detectionResult.phase);
+      }
     } else {
       // No pose detected
       if (landmarks.hasPose === false) {
@@ -198,8 +351,89 @@ const CameraScreen: React.FC = () => {
   };
 
   const handleGoBack = () => {
-    navigation.goBack();
+    // If in tutorial mode, show confirmation dialog
+    if (tutorialMode) {
+      Alert.alert(
+        'Complete Onboarding',
+        "You're almost done! Just 5 squats away from completing onboarding. Continue?",
+        [
+          {
+            text: 'Finish Later',
+            style: 'cancel',
+            onPress: () => {
+              // Save tutorial progress
+              tutorialService.saveProgress('first_workout');
+              // Navigate back to Onboarding screen (which will show ReadySlide)
+              navigation.navigate('Onboarding' as never);
+            },
+          },
+          {
+            text: 'Continue',
+            style: 'default',
+            onPress: () => {
+              // Do nothing - stay on camera screen
+            },
+          },
+        ],
+        { cancelable: true }
+      );
+    } else {
+      navigation.goBack();
+    }
   };
+
+  const handleCelebrationDismiss = () => {
+    // Move to next achievement if there are more
+    const remaining = pendingAchievements.slice(1);
+    if (remaining.length > 0) {
+      setPendingAchievements(remaining);
+      setCurrentAchievement(remaining[0]);
+    } else {
+      setShowCelebration(false);
+      setCurrentAchievement(null);
+      setPendingAchievements([]);
+      Alert.alert('Workout Complete!', 'Your workout and achievements have been saved!');
+    }
+  };
+
+  // Auto-start recording in tutorial mode - start immediately when countdown ends
+  useEffect(() => {
+    if (tutorialMode && autoStartRecording && !isRecording) {
+      // Start recording immediately (no delay) to begin calibration and rep counting as soon as possible
+      handleToggleRecording();
+    }
+  }, [tutorialMode, autoStartRecording, isRecording]);
+
+  // Stop recording and camera when shouldStop is true (for tutorial completion)
+  useEffect(() => {
+    if (shouldStop) {
+      const stopEverything = async () => {
+        console.log('[CameraScreen] Stopping recording and camera due to workout completion');
+        
+        // Stop recording if currently recording
+        if (isRecordingRef.current) {
+          try {
+            await cameraRef.current?.stopRecording();
+            setIsRecording(false);
+            isRecordingRef.current = false;  // Update ref immediately
+            console.log('[CameraScreen] Recording stopped');
+          } catch (error) {
+            console.error('[CameraScreen] Error stopping recording:', error);
+          }
+        }
+        
+        // Stop camera completely
+        try {
+          cameraRef.current?.stopCamera();
+          console.log('[CameraScreen] Camera stopped');
+        } catch (error) {
+          console.error('[CameraScreen] Error stopping camera:', error);
+        }
+      };
+      
+      stopEverything();
+    }
+  }, [shouldStop]);
 
   const handleToggleRecording = async () => {
     if (isRecording) {
@@ -208,13 +442,32 @@ const CameraScreen: React.FC = () => {
       const success = await cameraRef.current?.stopRecording();
       if (success) {
         setIsRecording(false);
-        // End workout session when recording stops
-        console.log('[CameraScreen] ✅ Recording stopped, ending workout session');
-        await supabaseWorkoutService.endWorkoutSession();
-        // Reset session state to ensure next recording creates a new session
-        supabaseWorkoutService.resetSession();
-        console.log('[CameraScreen] ✅ Session cleared, ready for next recording');
-        Alert.alert('Recording Stopped', 'Your workout has been saved!');
+        isRecordingRef.current = false;  // Update ref immediately
+        
+        // Only use Supabase if NOT in tutorial mode
+        if (!tutorialMode) {
+          // End workout session when recording stops
+          console.log('[CameraScreen] ✅ Recording stopped, ending workout session');
+          await supabaseWorkoutService.endWorkoutSession();
+          // Reset session state to ensure next recording creates a new session
+          supabaseWorkoutService.resetSession();
+          console.log('[CameraScreen] ✅ Session cleared, ready for next recording');
+          
+          // Check for achievements
+          const achievements = achievementService.getPendingAchievements();
+          if (achievements.length > 0) {
+            console.log('[CameraScreen] 🏆 Found achievements:', achievements.length);
+            setPendingAchievements(achievements);
+            setCurrentAchievement(achievements[0]);
+            setShowCelebration(true);
+            achievementService.clearPendingAchievements();
+          } else {
+            Alert.alert('Recording Stopped', 'Your workout has been saved!');
+          }
+        } else {
+          // In tutorial mode, just stop recording - no Supabase calls
+          console.log('[CameraScreen] ✅ Recording stopped (tutorial mode)');
+        }
       }
     } else {
       // Start recording
@@ -222,15 +475,42 @@ const CameraScreen: React.FC = () => {
       const success = await cameraRef.current?.startRecording();
       if (success) {
         setIsRecording(true);
-        // Start a new workout session when recording starts
-        // This will automatically end any existing session first
-        console.log('[CameraScreen] ✅ Recording started, creating NEW workout session');
-        const newSession = await supabaseWorkoutService.startWorkoutSession();
-        if (newSession) {
-          console.log('[CameraScreen] ✅ New session created:', newSession.id);
+        isRecordingRef.current = true;  // Update ref immediately for processLandmarks
+        
+        // Reset rep count when recording starts (calibration should be complete by now)
+        // This ensures we start counting from 0 after calibration is done
+        exerciseManager.resetRepCount();
+        setRepCount(0);
+        setPreviousRepCount(0);
+        setSessionSquatReps(0);
+        setSessionPushupReps(0);
+        // Reset refs too
+        sessionSquatRepsRef.current = 0;
+        sessionPushupRepsRef.current = 0;
+        console.log('[CameraScreen] ✅ Rep count reset - starting fresh after calibration');
+        
+        // Reset voice service for new recording
+        voiceService.resetLastSpokenRep();
+        
+        // Only create Supabase session if NOT in tutorial mode
+        if (!tutorialMode) {
+          // Start a new workout session when recording starts
+          // This will automatically end any existing session first
+          console.log('[CameraScreen] ✅ Recording started, creating NEW workout session');
+          const newSession = await supabaseWorkoutService.startWorkoutSession();
+          if (newSession) {
+            console.log('[CameraScreen] ✅ New session created:', newSession.id);
+          } else {
+            console.error('[CameraScreen] ❌ Failed to create new session');
+            Alert.alert('Error', 'Failed to create workout session');
+            // Stop recording if session creation failed
+            await cameraRef.current?.stopRecording();
+            setIsRecording(false);
+            return;
+          }
         } else {
-          console.error('[CameraScreen] ❌ Failed to create new session');
-          Alert.alert('Error', 'Failed to create workout session');
+          // In tutorial mode, just start recording - no Supabase calls
+          console.log('[CameraScreen] ✅ Recording started (tutorial mode)');
         }
       } else {
         Alert.alert('Error', 'Failed to start recording');
@@ -356,6 +636,40 @@ const CameraScreen: React.FC = () => {
         </View>
       )}
 
+      {/* Session Rep Counters - Middle Left */}
+      <View style={styles.sessionCountersContainer}>
+        {/* Exercise Box */}
+        <TouchableOpacity 
+          style={styles.sessionCounterBox}
+          onPress={handleSelectExercise}
+          activeOpacity={0.7}
+        >
+          <View style={styles.sessionCounterHeader}>
+            <Text style={styles.sessionCounterLabel}>Exercise</Text>
+          </View>
+          <Text style={[styles.sessionCounterValue, styles.exerciseNameValue]}>{detectedExercise}</Text>
+          {exerciseConfidence > 0 && (
+            <Text style={styles.confidenceText}>{exerciseConfidence}%</Text>
+          )}
+        </TouchableOpacity>
+        
+        {/* Squat Counter */}
+        <View style={styles.sessionCounterBox}>
+          <View style={styles.sessionCounterHeader}>
+            <Text style={styles.sessionCounterLabel}>Squats</Text>
+          </View>
+          <Text style={styles.sessionCounterValue}>{sessionSquatReps}</Text>
+        </View>
+        
+        {/* Push-up Counter */}
+        <View style={styles.sessionCounterBox}>
+          <View style={styles.sessionCounterHeader}>
+            <Text style={styles.sessionCounterLabel}>Push-ups</Text>
+          </View>
+          <Text style={styles.sessionCounterValue}>{sessionPushupReps}</Text>
+        </View>
+      </View>
+
       {/* UI Overlay */}
       <SafeAreaView style={styles.uiContainer}>
         {/* Top Bar */}
@@ -366,24 +680,6 @@ const CameraScreen: React.FC = () => {
           >
             <Text style={styles.topButtonText}>✕</Text>
           </TouchableOpacity>
-
-          <View style={styles.statsContainer}>
-            <View style={styles.statItem}>
-              <Text style={styles.statLabel}>Exercise</Text>
-              <TouchableOpacity onPress={handleSelectExercise}>
-                <Text style={styles.statValue}>
-                  {detectedExercise}
-                </Text>
-                {exerciseConfidence > 0 && (
-                  <Text style={styles.confidenceText}>{exerciseConfidence}%</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-            <View style={styles.statItem}>
-              <Text style={styles.statLabel}>Reps</Text>
-              <Text style={[styles.statValue, styles.repValue]}>{repCount}</Text>
-            </View>
-          </View>
           
           {/* Stance Status Indicator */}
           {stanceStatus && (
@@ -405,12 +701,28 @@ const CameraScreen: React.FC = () => {
             </View>
           )}
 
-          <TouchableOpacity
-            style={styles.topButton}
-            onPress={handleFlipCamera}
-          >
-            <Text style={styles.topButtonText}>🔄</Text>
-          </TouchableOpacity>
+          <View style={styles.topRightButtons}>
+            <TouchableOpacity
+              style={styles.topButton}
+              onPress={() => {
+                const newState = !voiceEnabled;
+                setVoiceEnabled(newState);
+                voiceService.setVoiceEnabled(newState);
+              }}
+            >
+              <Ionicons 
+                name={voiceEnabled ? "volume-high" : "volume-mute"} 
+                size={24} 
+                color="white" 
+              />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.topButton}
+              onPress={handleFlipCamera}
+            >
+              <Text style={styles.topButtonText}>🔄</Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
         {/* Bottom Controls */}
@@ -440,6 +752,13 @@ const CameraScreen: React.FC = () => {
           )}
         </View>
       </SafeAreaView>
+
+      {/* Achievement Celebration Modal */}
+      <AchievementCelebrationModal
+        visible={showCelebration}
+        achievement={currentAchievement}
+        onDismiss={handleCelebrationDismiss}
+      />
     </View>
   );
 };
@@ -463,6 +782,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 10,
     flexWrap: 'wrap',
+  },
+  topRightButtons: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
   },
   topButton: {
     width: 44,
@@ -642,6 +966,47 @@ const styles = StyleSheet.create({
     color: 'white',
     fontSize: 16,
     fontWeight: '500',
+  },
+  // Session rep counters styles
+  sessionCountersContainer: {
+    position: 'absolute',
+    left: 20,
+    top: '50%',
+    transform: [{ translateY: -80 }], // Center vertically (adjust based on container height)
+    zIndex: 50,
+    gap: 12,
+  },
+  sessionCounterBox: {
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    borderRadius: 12,
+    padding: 12,
+    minWidth: 100,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.2)',
+  },
+  sessionCounterHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 8,
+  },
+  sessionCounterLabel: {
+    color: 'rgba(255, 255, 255, 0.8)',
+    fontSize: 12,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+  },
+  sessionCounterValue: {
+    color: UI_COLORS.SUCCESS,
+    fontSize: 28,
+    fontWeight: 'bold',
+    textAlign: 'center',
+    textShadowColor: UI_COLORS.SUCCESS + '80',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 4,
+  },
+  exerciseNameValue: {
+    fontSize: 18, // Slightly smaller for text vs numbers
   },
 });
 

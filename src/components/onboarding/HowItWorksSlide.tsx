@@ -57,7 +57,7 @@ const HowItWorksSlide: React.FC = () => {
           number={1}
           icon="phone-portrait-outline"
           title="Set Up Your Phone"
-          description="Prop your phone against a wall or use a tripod so the camera can see you"
+          description="Place your phone on the floor and prop it against a wall in selfie mode so the camera can see you"
         />
         <Step
           number={2}

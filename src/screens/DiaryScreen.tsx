@@ -13,23 +13,44 @@ import Ionicons from 'react-native-vector-icons/Ionicons';
 import { UI_COLORS } from '../utils/constants';
 import DatePicker from '../components/DatePicker';
 import { supabaseWorkoutService, WorkoutRecord } from '../services/SupabaseWorkoutService';
+import { dailyChallengeService } from '../services/DailyChallengeService';
+import { useAuth } from '../contexts/AuthContext';
 import GradientBackground from '../components/GradientBackground';
 import SwipeableScreen from '../components/SwipeableScreen';
 
 const DiaryScreen: React.FC = () => {
+  const { isAuthenticated } = useAuth();
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
   const [workoutEntries, setWorkoutEntries] = useState<WorkoutRecord[]>([]);
+  const [dailyChallenge, setDailyChallenge] = useState<{
+    squatReps: number | null;
+    pushupReps: number | null;
+  } | null>(null);
 
   const loadWorkouts = useCallback(async () => {
     try {
-      // Initialize service if needed
+      if (!isAuthenticated) {
+        // User must be authenticated to access this screen
+        setWorkoutEntries([]);
+        setDailyChallenge(null);
+        return;
+      }
+
+      // Load from Supabase
       await supabaseWorkoutService.initialize();
+      await dailyChallengeService.initialize();
+      
+      // Load workouts for the selected date
       const workouts = await supabaseWorkoutService.getWorkoutsForDate(selectedDate);
       setWorkoutEntries(workouts);
+      
+      // Load daily challenge settings
+      const challenge = await dailyChallengeService.getDailyChallenge();
+      setDailyChallenge(challenge);
     } catch (error) {
       console.error('[DiaryScreen] Error loading workouts:', error);
     }
-  }, [selectedDate]);
+  }, [selectedDate, isAuthenticated]);
 
   useEffect(() => {
     loadWorkouts();
@@ -126,9 +147,106 @@ const DiaryScreen: React.FC = () => {
     ...session,
     sessionNumber: index + 1, // Session 1, 2, 3, etc. based on chronological order
   }));
+
+  // Calculate cumulative reps and detect completion milestones
+  interface CompletionInfo {
+    exerciseCompleted: string | null; // Exercise slug that was completed in this session ('squat', 'pushup', 'both', or null)
+    overallCompleted: boolean; // Whether entire daily challenge was completed in this session
+  }
+
+  const sessionsWithCompletions = sessionsWithNumbers.map((session, index) => {
+    const completionInfo: CompletionInfo = {
+      exerciseCompleted: null,
+      overallCompleted: false,
+    };
+
+    if (!dailyChallenge) {
+      return { ...session, completionInfo };
+    }
+
+    // Calculate cumulative reps up to and including this session
+    const cumulativeReps: { [exerciseSlug: string]: number } = {
+      squat: 0,
+      pushup: 0,
+    };
+
+    // Sum reps from all previous sessions and this session
+    for (let i = 0; i <= index; i++) {
+      const prevSession = sessionsWithNumbers[i];
+      Array.from(prevSession.exercises.values()).forEach((exercise) => {
+        const exerciseSlug = exercise.exerciseId; // exerciseId is the slug (e.g., 'squat', 'pushup')
+        const sessionReps = exercise.sets.reduce((sum, set) => sum + set.reps, 0);
+        
+        if (exerciseSlug === 'squat' || exerciseSlug === 'pushup') {
+          cumulativeReps[exerciseSlug] = (cumulativeReps[exerciseSlug] || 0) + sessionReps;
+        }
+      });
+    }
+
+    // Calculate cumulative reps BEFORE this session (to detect if this session caused completion)
+    const previousCumulativeReps: { [exerciseSlug: string]: number } = {
+      squat: 0,
+      pushup: 0,
+    };
+
+    if (index > 0) {
+      for (let i = 0; i < index; i++) {
+        const prevSession = sessionsWithNumbers[i];
+        Array.from(prevSession.exercises.values()).forEach((exercise) => {
+          const exerciseSlug = exercise.exerciseId;
+          const sessionReps = exercise.sets.reduce((sum, set) => sum + set.reps, 0);
+          
+          if (exerciseSlug === 'squat' || exerciseSlug === 'pushup') {
+            previousCumulativeReps[exerciseSlug] = (previousCumulativeReps[exerciseSlug] || 0) + sessionReps;
+          }
+        });
+      }
+    }
+
+    // Check if this session completed any exercise goal
+    if (dailyChallenge.squatReps !== null) {
+      const wasCompletedBefore = previousCumulativeReps.squat >= dailyChallenge.squatReps;
+      const isCompletedNow = cumulativeReps.squat >= dailyChallenge.squatReps;
+      
+      if (!wasCompletedBefore && isCompletedNow) {
+        completionInfo.exerciseCompleted = 'squat';
+      }
+    }
+
+    if (dailyChallenge.pushupReps !== null) {
+      const wasCompletedBefore = previousCumulativeReps.pushup >= dailyChallenge.pushupReps;
+      const isCompletedNow = cumulativeReps.pushup >= dailyChallenge.pushupReps;
+      
+      if (!wasCompletedBefore && isCompletedNow) {
+        // If squat was also completed in this session, mark both
+        if (completionInfo.exerciseCompleted === 'squat') {
+          // Both completed in same session - will show both messages
+          completionInfo.exerciseCompleted = 'both';
+        } else {
+          completionInfo.exerciseCompleted = 'pushup';
+        }
+      }
+    }
+
+    // Check if this session completed the overall daily challenge
+    const squatCompleted = dailyChallenge.squatReps === null || cumulativeReps.squat >= dailyChallenge.squatReps;
+    const pushupCompleted = dailyChallenge.pushupReps === null || cumulativeReps.pushup >= dailyChallenge.pushupReps;
+    const allCompleted = squatCompleted && pushupCompleted;
+
+    // Check if it was completed before this session
+    const squatCompletedBefore = dailyChallenge.squatReps === null || previousCumulativeReps.squat >= dailyChallenge.squatReps;
+    const pushupCompletedBefore = dailyChallenge.pushupReps === null || previousCumulativeReps.pushup >= dailyChallenge.pushupReps;
+    const allCompletedBefore = squatCompletedBefore && pushupCompletedBefore;
+
+    if (!allCompletedBefore && allCompleted) {
+      completionInfo.overallCompleted = true;
+    }
+
+    return { ...session, completionInfo };
+  });
   
   // Reverse to show newest first, but keep chronological numbering
-  const sessions = sessionsWithNumbers.reverse();
+  const sessions = sessionsWithCompletions.reverse();
 
   return (
     <GradientBackground>
@@ -214,6 +332,59 @@ const DiaryScreen: React.FC = () => {
                   );
                 })}
               </View>
+
+              {/* Daily Challenge Completion Indicators */}
+              {session.completionInfo && dailyChallenge && (
+                <View style={styles.completionIndicatorsContainer}>
+                  {/* Exercise-specific completion */}
+                  {session.completionInfo.exerciseCompleted === 'squat' && dailyChallenge.squatReps !== null && (
+                    <View style={styles.completionIndicator}>
+                      <Ionicons name="checkmark-circle" size={18} color={UI_COLORS.SUCCESS} />
+                      <Text style={styles.completionText}>
+                        {dailyChallenge.squatReps} Squats Daily Goal Completed
+                      </Text>
+                    </View>
+                  )}
+                  {session.completionInfo.exerciseCompleted === 'pushup' && dailyChallenge.pushupReps !== null && (
+                    <View style={styles.completionIndicator}>
+                      <Ionicons name="checkmark-circle" size={18} color={UI_COLORS.SUCCESS} />
+                      <Text style={styles.completionText}>
+                        {dailyChallenge.pushupReps} Push-ups Daily Goal Completed
+                      </Text>
+                    </View>
+                  )}
+                  {session.completionInfo.exerciseCompleted === 'both' && (
+                    <>
+                      {dailyChallenge.squatReps !== null && (
+                        <View style={styles.completionIndicator}>
+                          <Ionicons name="checkmark-circle" size={18} color={UI_COLORS.SUCCESS} />
+                          <Text style={styles.completionText}>
+                            {dailyChallenge.squatReps} Squats Daily Goal Completed
+                          </Text>
+                        </View>
+                      )}
+                      {dailyChallenge.pushupReps !== null && (
+                        <View style={styles.completionIndicator}>
+                          <Ionicons name="checkmark-circle" size={18} color={UI_COLORS.SUCCESS} />
+                          <Text style={styles.completionText}>
+                            {dailyChallenge.pushupReps} Push-ups Daily Goal Completed
+                          </Text>
+                        </View>
+                      )}
+                    </>
+                  )}
+
+                  {/* Overall daily challenge completion */}
+                  {session.completionInfo.overallCompleted && (
+                    <View style={[styles.completionIndicator, styles.overallCompletionIndicator]}>
+                      <Ionicons name="trophy" size={18} color={UI_COLORS.GOLD} />
+                      <Text style={[styles.completionText, styles.overallCompletionText]}>
+                        Daily Challenge Completed!
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              )}
             </View>
             );
           })
@@ -346,6 +517,35 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: UI_COLORS.PRIMARY,
+  },
+  completionIndicatorsContainer: {
+    marginTop: 16,
+    paddingTop: 16,
+    borderTopWidth: 1,
+    borderTopColor: '#E0E0E0',
+    gap: 8,
+  },
+  completionIndicator: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: UI_COLORS.SUCCESS + '15',
+    borderRadius: 8,
+    padding: 10,
+    gap: 8,
+  },
+  completionText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: UI_COLORS.SUCCESS,
+    flex: 1,
+  },
+  overallCompletionIndicator: {
+    backgroundColor: UI_COLORS.GOLD + '15',
+    borderWidth: 1,
+    borderColor: UI_COLORS.GOLD + '40',
+  },
+  overallCompletionText: {
+    color: UI_COLORS.GOLD,
   },
 });
 

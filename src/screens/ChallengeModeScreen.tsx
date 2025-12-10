@@ -12,12 +12,15 @@ import {
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
+  Switch,
 } from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
+import type { RootStackParamList } from '../../App';
 import { UI_COLORS } from '../utils/constants';
 import GradientBackground from '../components/GradientBackground';
 import DatePicker from '../components/DatePicker';
+import DateTimePicker from '../components/DateTimePicker';
 import { socialService } from '../services/SocialService';
 import { supabase } from '../services/supabase';
 import { Alert } from 'react-native';
@@ -27,6 +30,7 @@ type ChallengeMode = 'coop' | 'vs' | null;
 
 const ChallengeModeScreen: React.FC = () => {
   const navigation = useNavigation();
+  const route = useRoute<RouteProp<RootStackParamList, 'ChallengeMode'>>();
   const [selectedMode, setSelectedMode] = useState<ChallengeMode>(null);
 
   const handleModeSelect = (mode: 'coop' | 'vs') => {
@@ -97,58 +101,138 @@ interface CoopModeScreenProps {
 }
 
 const CoopModeScreen: React.FC<CoopModeScreenProps> = ({ onBack }) => {
-  const [selectedExercise, setSelectedExercise] = useState<'squat' | 'pushup' | null>(null);
-  const [repTarget, setRepTarget] = useState<string>('');
-  const [endDate, setEndDate] = useState<Date | null>(null);
-  const [showEndDatePicker, setShowEndDatePicker] = useState(false);
+  const route = useRoute<RouteProp<RootStackParamList, 'ChallengeMode'>>();
+  const { user } = useAuth();
+  
+  // Get participant IDs from route params (passed from Friends/Group screen)
+  const participantIds = route.params?.participantIds || [];
+  
+  const [selectedExercises, setSelectedExercises] = useState<Set<'squat' | 'pushup'>>(new Set());
+  const [squatRepTarget, setSquatRepTarget] = useState<string>('');
+  const [pushupRepTarget, setPushupRepTarget] = useState<string>('');
+  const [startDate, setStartDate] = useState<Date>(new Date());
+  const [startTime, setStartTime] = useState<string>(() => {
+    const now = new Date();
+    return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  });
+  const [endDate, setEndDate] = useState<Date>(() => {
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    return tomorrow;
+  });
+  const [endTime, setEndTime] = useState<string>('23:59');
+  const [isRecurring, setIsRecurring] = useState<boolean>(false);
 
-  const updateReps = (value: string) => {
-    const numValue = value === '' ? '' : value.replace(/[^0-9]/g, '');
-    setRepTarget(numValue);
+  const toggleExercise = (exercise: 'squat' | 'pushup') => {
+    const newSet = new Set(selectedExercises);
+    if (newSet.has(exercise)) {
+      newSet.delete(exercise);
+    } else {
+      newSet.add(exercise);
+    }
+    setSelectedExercises(newSet);
   };
 
-  const adjustReps = (delta: number) => {
-    const current = Number(repTarget) || 0;
+  const updateReps = (exercise: 'squat' | 'pushup', value: string) => {
+    const numValue = value === '' ? '' : value.replace(/[^0-9]/g, '');
+    if (exercise === 'squat') {
+      setSquatRepTarget(numValue);
+    } else {
+      setPushupRepTarget(numValue);
+    }
+  };
+
+  const adjustReps = (exercise: 'squat' | 'pushup', delta: number) => {
+    const current = exercise === 'squat' 
+      ? Number(squatRepTarget) || 0 
+      : Number(pushupRepTarget) || 0;
     const newValue = Math.max(0, current + delta);
-    setRepTarget(String(newValue));
+    if (exercise === 'squat') {
+      setSquatRepTarget(String(newValue));
+    } else {
+      setPushupRepTarget(String(newValue));
+    }
   };
 
   const handleCreateChallenge = async () => {
-    if (!selectedExercise || !repTarget || isNaN(Number(repTarget))) {
-      Alert.alert('Error', 'Please select an exercise and enter a rep target');
+    if (selectedExercises.size === 0) {
+      Alert.alert('Error', 'Please select at least one exercise');
+      return;
+    }
+
+    // Validate rep targets for selected exercises
+    if (selectedExercises.has('squat') && (!squatRepTarget || isNaN(Number(squatRepTarget)))) {
+      Alert.alert('Error', 'Please enter a rep target for squats');
+      return;
+    }
+    if (selectedExercises.has('pushup') && (!pushupRepTarget || isNaN(Number(pushupRepTarget)))) {
+      Alert.alert('Error', 'Please enter a rep target for push-ups');
+      return;
+    }
+
+    if (participantIds.length === 0) {
+      Alert.alert('Error', 'No participants selected. Please start the challenge from the Friends or Group screen.');
+      return;
+    }
+
+    // Validate dates
+    const startDateTime = new Date(startDate);
+    const [startHour, startMinute] = startTime.split(':').map(Number);
+    startDateTime.setHours(startHour, startMinute, 0, 0);
+
+    const endDateTime = new Date(endDate);
+    const [endHour, endMinute] = endTime.split(':').map(Number);
+    endDateTime.setHours(endHour, endMinute, 0, 0);
+
+    if (endDateTime <= startDateTime) {
+      Alert.alert('Error', 'End date and time must be after start date and time');
       return;
     }
 
     try {
-      // Get exercise ID from slug
-      const { data: exercise } = await supabase
-        .from('exercises')
-        .select('id')
-        .eq('slug', selectedExercise)
-        .single();
+      await socialService.initialize();
 
-      if (!exercise) {
-        Alert.alert('Error', 'Exercise not found');
+      // Get exercise IDs from slugs
+      const exerciseSlugs = Array.from(selectedExercises);
+      const { data: exercises } = await supabase
+        .from('exercises')
+        .select('id, slug')
+        .in('slug', exerciseSlugs);
+
+      if (!exercises || exercises.length === 0) {
+        Alert.alert('Error', 'Exercises not found');
         return;
       }
 
-      await socialService.initialize();
-      const result = await socialService.createChallenge(
-        exercise.id,
-        'coop',
-        Number(repTarget),
-        endDate || undefined
+      // Create challenge for each selected exercise with its specific rep target
+      const results = await Promise.all(
+        exercises.map(async (exercise) => {
+          const repTarget = exercise.slug === 'squat' 
+            ? Number(squatRepTarget) 
+            : Number(pushupRepTarget);
+          return await socialService.createChallenge(
+            exercise.id,
+            'coop',
+            repTarget,
+            endDateTime, // End date/time
+            participantIds,
+            startDateTime, // Start date/time
+            isRecurring // Recurring flag
+          );
+        })
       );
 
-      if (result.success) {
-        Alert.alert('Success', 'Challenge created!', [
+      const allSuccess = results.every(r => r.success);
+      if (allSuccess) {
+        Alert.alert('Success', 'CO-OP Challenge created!', [
           { text: 'OK', onPress: onBack },
         ]);
       } else {
-        Alert.alert('Error', result.error || 'Failed to create challenge');
+        const errors = results.filter(r => !r.success).map(r => r.error).join(', ');
+        Alert.alert('Error', `Failed to create some challenges: ${errors}`);
       }
     } catch (error: any) {
-      console.error('[ChallengeModeScreen] Error creating challenge:', error);
+      console.error('[ChallengeModeScreen] Error creating CO-OP challenge:', error);
       Alert.alert('Error', error.message || 'Failed to create challenge');
     }
   };
@@ -157,124 +241,198 @@ const CoopModeScreen: React.FC<CoopModeScreenProps> = ({ onBack }) => {
     <ScrollView style={styles.content} contentContainerStyle={styles.scrollContent}>
       <Text style={styles.sectionTitle}>CO-OP MODE</Text>
       <Text style={styles.sectionDescription}>
-        Set a daily challenge that resets at midnight. Choose an end date or leave it recurring.
+        Work together to complete a challenge. Both users must complete this challenge for it to count as a win - Don't let your accountability partner down!
       </Text>
 
-      {/* Exercise Selection */}
+      {/* Exercise Selection - Multi-select */}
       <View style={styles.section}>
-        <Text style={styles.label}>Select Exercise</Text>
+        <Text style={styles.label}>Select Exercises</Text>
+        <Text style={styles.hintText}>You can select one or both exercises</Text>
         <View style={styles.exerciseButtons}>
           <TouchableOpacity
             style={[
               styles.exerciseButton,
-              selectedExercise === 'squat' && styles.exerciseButtonSelected,
+              selectedExercises.has('squat') && styles.exerciseButtonSelected,
             ]}
-            onPress={() => setSelectedExercise('squat')}
+            onPress={() => toggleExercise('squat')}
             activeOpacity={0.8}
           >
-            <Text
-              style={[
-                styles.exerciseButtonText,
-                selectedExercise === 'squat' && styles.exerciseButtonTextSelected,
-              ]}
-            >
-              Squats
-            </Text>
+            <View style={styles.exerciseButtonContent}>
+              {selectedExercises.has('squat') && (
+                <Ionicons name="checkmark-circle" size={20} color={UI_COLORS.PRIMARY} />
+              )}
+              {!selectedExercises.has('squat') && (
+                <View style={styles.checkboxEmpty} />
+              )}
+              <Text
+                style={[
+                  styles.exerciseButtonText,
+                  selectedExercises.has('squat') && styles.exerciseButtonTextSelected,
+                ]}
+              >
+                Squats
+              </Text>
+            </View>
           </TouchableOpacity>
           <TouchableOpacity
             style={[
               styles.exerciseButton,
-              selectedExercise === 'pushup' && styles.exerciseButtonSelected,
+              selectedExercises.has('pushup') && styles.exerciseButtonSelected,
             ]}
-            onPress={() => setSelectedExercise('pushup')}
+            onPress={() => toggleExercise('pushup')}
             activeOpacity={0.8}
           >
-            <Text
-              style={[
-                styles.exerciseButtonText,
-                selectedExercise === 'pushup' && styles.exerciseButtonTextSelected,
-              ]}
-            >
-              Push-ups
-            </Text>
+            <View style={styles.exerciseButtonContent}>
+              {selectedExercises.has('pushup') && (
+                <Ionicons name="checkmark-circle" size={20} color={UI_COLORS.PRIMARY} />
+              )}
+              {!selectedExercises.has('pushup') && (
+                <View style={styles.checkboxEmpty} />
+              )}
+              <Text
+                style={[
+                  styles.exerciseButtonText,
+                  selectedExercises.has('pushup') && styles.exerciseButtonTextSelected,
+                ]}
+              >
+                Push-ups
+              </Text>
+            </View>
           </TouchableOpacity>
         </View>
       </View>
 
-      {/* Rep Target */}
-      <View style={styles.section}>
-        <Text style={styles.label}>Number of Reps</Text>
-        <View style={styles.inputContainer}>
-          <Text style={styles.inputLabel}>Target Reps:</Text>
-          <View style={styles.repInputRow}>
-            <TouchableOpacity
-              style={styles.repButton}
-              onPress={() => adjustReps(-1)}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="remove" size={24} color={UI_COLORS.PRIMARY} />
-            </TouchableOpacity>
-            <TextInput
-              style={styles.repInput}
-              value={repTarget}
-              onChangeText={(text) => updateReps(text)}
-              keyboardType="number-pad"
-              placeholder="0"
-              placeholderTextColor="#999"
-              selectTextOnFocus
-            />
-            <TouchableOpacity
-              style={styles.repButton}
-              onPress={() => adjustReps(1)}
-              activeOpacity={0.8}
-            >
-              <Ionicons name="add" size={24} color={UI_COLORS.PRIMARY} />
-            </TouchableOpacity>
+      {/* Squat Rep Target */}
+      {selectedExercises.has('squat') && (
+        <View style={styles.section}>
+          <Text style={styles.label}>Squats - Target Reps</Text>
+          <View style={styles.inputContainer}>
+            <Text style={styles.inputLabel}>Number of Reps:</Text>
+            <View style={styles.repInputRow}>
+              <TouchableOpacity
+                style={styles.repButton}
+                onPress={() => adjustReps('squat', -1)}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="remove" size={24} color={UI_COLORS.PRIMARY} />
+              </TouchableOpacity>
+              <TextInput
+                style={styles.repInput}
+                value={squatRepTarget}
+                onChangeText={(text) => updateReps('squat', text)}
+                keyboardType="number-pad"
+                placeholder="0"
+                placeholderTextColor="#999"
+                selectTextOnFocus
+              />
+              <TouchableOpacity
+                style={styles.repButton}
+                onPress={() => adjustReps('squat', 1)}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="add" size={24} color={UI_COLORS.PRIMARY} />
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
+      )}
+
+      {/* Push-up Rep Target */}
+      {selectedExercises.has('pushup') && (
+        <View style={styles.section}>
+          <Text style={styles.label}>Push-ups - Target Reps</Text>
+          <View style={styles.inputContainer}>
+            <Text style={styles.inputLabel}>Number of Reps:</Text>
+            <View style={styles.repInputRow}>
+              <TouchableOpacity
+                style={styles.repButton}
+                onPress={() => adjustReps('pushup', -1)}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="remove" size={24} color={UI_COLORS.PRIMARY} />
+              </TouchableOpacity>
+              <TextInput
+                style={styles.repInput}
+                value={pushupRepTarget}
+                onChangeText={(text) => updateReps('pushup', text)}
+                keyboardType="number-pad"
+                placeholder="0"
+                placeholderTextColor="#999"
+                selectTextOnFocus
+              />
+              <TouchableOpacity
+                style={styles.repButton}
+                onPress={() => adjustReps('pushup', 1)}
+                activeOpacity={0.8}
+              >
+                <Ionicons name="add" size={24} color={UI_COLORS.PRIMARY} />
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      )}
+
+      {/* Start Date/Time */}
+      <View style={styles.section}>
+        <DateTimePicker
+          label="Start Date & Time"
+          selectedDate={startDate}
+          selectedTime={startTime}
+          onDateChange={setStartDate}
+          onTimeChange={setStartTime}
+        />
       </View>
 
-      {/* End Date */}
+      {/* End Date/Time */}
       <View style={styles.section}>
-        <Text style={styles.label}>End Date (Optional)</Text>
-        <View style={styles.datePickerContainer}>
-          <DatePicker
-            selectedDate={endDate || new Date()}
-            onDateChange={(date) => {
-              // Only allow future dates
-              const today = new Date();
-              today.setHours(0, 0, 0, 0);
-              const selected = new Date(date);
-              selected.setHours(0, 0, 0, 0);
-              if (selected >= today) {
-                setEndDate(date);
-              }
-            }}
-          />
+        <DateTimePicker
+          label="End Date & Time"
+          selectedDate={endDate}
+          selectedTime={endTime}
+          onDateChange={setEndDate}
+          onTimeChange={setEndTime}
+        />
+      </View>
+
+      {/* Recurring Option */}
+      <View style={styles.section}>
+        <View style={styles.recurringContainer}>
+          <View style={styles.recurringHeader}>
+            <Text style={styles.label}>Recurring Challenge</Text>
+            <Switch
+              value={isRecurring}
+              onValueChange={setIsRecurring}
+              trackColor={{ false: '#E0E0E0', true: UI_COLORS.PRIMARY + '80' }}
+              thumbColor={isRecurring ? UI_COLORS.PRIMARY : '#f4f3f4'}
+            />
+          </View>
+          {isRecurring && (
+            <View style={styles.recurringInfo}>
+              <Ionicons name="information-circle-outline" size={16} color={UI_COLORS.PRIMARY} />
+              <Text style={styles.recurringInfoText}>
+                This challenge will automatically restart after the end date with the same parameters.
+              </Text>
+            </View>
+          )}
         </View>
-        {endDate && (
-          <TouchableOpacity
-            style={styles.clearDateButton}
-            onPress={() => setEndDate(null)}
-          >
-            <Text style={styles.clearDateText}>Clear end date (make recurring)</Text>
-          </TouchableOpacity>
-        )}
-        {!endDate && (
-          <Text style={styles.dateHint}>
-            No end date selected - challenge will recur daily
-          </Text>
-        )}
       </View>
 
       {/* Create Button */}
       <TouchableOpacity
         style={[
           styles.createButton,
-          (!selectedExercise || !repTarget) && styles.createButtonDisabled,
+          (selectedExercises.size === 0 || 
+           (selectedExercises.has('squat') && (!squatRepTarget || isNaN(Number(squatRepTarget)))) ||
+           (selectedExercises.has('pushup') && (!pushupRepTarget || isNaN(Number(pushupRepTarget)))) ||
+           participantIds.length === 0) && styles.createButtonDisabled,
         ]}
         onPress={handleCreateChallenge}
-        disabled={!selectedExercise || !repTarget}
+        disabled={
+          selectedExercises.size === 0 || 
+          (selectedExercises.has('squat') && (!squatRepTarget || isNaN(Number(squatRepTarget)))) ||
+          (selectedExercises.has('pushup') && (!pushupRepTarget || isNaN(Number(pushupRepTarget)))) ||
+          participantIds.length === 0
+        }
         activeOpacity={0.8}
       >
         <Text style={styles.createButtonText}>Create Challenge</Text>
@@ -287,114 +445,105 @@ interface VsModeScreenProps {
   onBack: () => void;
 }
 
+type ChallengeModeRouteProp = RouteProp<RootStackParamList, 'ChallengeMode'>;
+
 const VsModeScreen: React.FC<VsModeScreenProps> = ({ onBack }) => {
   const { user } = useAuth();
-  const [selectedExercise, setSelectedExercise] = useState<'squat' | 'pushup' | null>(null);
-  const [selectedFriend, setSelectedFriend] = useState<string | null>(null);
-  const [friends, setFriends] = useState<Array<{ id: string; name: string; userId: string }>>([]);
-  const [isLoadingFriends, setIsLoadingFriends] = useState(true);
+  const route = useRoute<ChallengeModeRouteProp>();
+  const navigation = useNavigation();
+  
+  // Get participant IDs from route params (passed from Friends/Group screen)
+  const participantIds = route.params?.participantIds || [];
+  
+  const [selectedExercises, setSelectedExercises] = useState<Set<'squat' | 'pushup'>>(new Set());
+  const [startDate, setStartDate] = useState<Date>(new Date());
+  const [startTime, setStartTime] = useState<string>(() => {
+    const now = new Date();
+    return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  });
+  const [endDate, setEndDate] = useState<Date>(() => {
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    return tomorrow;
+  });
+  const [endTime, setEndTime] = useState<string>('23:59');
+  const [isRecurring, setIsRecurring] = useState<boolean>(false);
 
-  React.useEffect(() => {
-    let mounted = true;
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-
-    const loadFriends = async () => {
-      try {
-        setIsLoadingFriends(true);
-        console.log('[VsModeScreen] Starting to load friends...');
-        
-        // Initialize service with timeout protection
-        try {
-          await socialService.initialize();
-          console.log('[VsModeScreen] Service initialized');
-        } catch (initError) {
-          console.error('[VsModeScreen] Error initializing service:', initError);
-          // Continue anyway - might already be initialized
-        }
-        
-        // Load friends with error handling
-        const friendsData = await socialService.getFriends().catch((err) => {
-          console.error('[VsModeScreen] Error getting friends:', err);
-          return [];
-        });
-        
-        console.log('[VsModeScreen] Loaded friends:', friendsData?.length || 0);
-        
-        if (mounted) {
-          setFriends(friendsData || []);
-        }
-      } catch (error) {
-        console.error('[VsModeScreen] Error loading friends:', error);
-        if (mounted) {
-          setFriends([]);
-        }
-      } finally {
-        if (mounted) {
-          setIsLoadingFriends(false);
-        }
-        if (timeoutId) {
-          clearTimeout(timeoutId);
-        }
-      }
-    };
-
-    loadFriends();
-
-    // Fallback timeout to ensure loading is cleared
-    timeoutId = setTimeout(() => {
-      if (mounted) {
-        console.warn('[VsModeScreen] Fallback timeout - clearing loading state after 10 seconds');
-        setIsLoadingFriends(false);
-      }
-    }, 10000);
-
-    return () => {
-      mounted = false;
-      if (timeoutId) {
-        clearTimeout(timeoutId);
-      }
-    };
-  }, []);
+  const toggleExercise = (exercise: 'squat' | 'pushup') => {
+    const newSet = new Set(selectedExercises);
+    if (newSet.has(exercise)) {
+      newSet.delete(exercise);
+    } else {
+      newSet.add(exercise);
+    }
+    setSelectedExercises(newSet);
+  };
 
   const handleStartChallenge = async () => {
-    if (!selectedExercise || !selectedFriend) {
-      Alert.alert('Error', 'Please select an exercise and a friend');
+    if (selectedExercises.size === 0) {
+      Alert.alert('Error', 'Please select at least one exercise');
+      return;
+    }
+
+    if (participantIds.length === 0) {
+      Alert.alert('Error', 'No participants selected. Please start the challenge from the Friends or Group screen.');
+      return;
+    }
+
+    // Validate dates
+    const startDateTime = new Date(startDate);
+    const [startHour, startMinute] = startTime.split(':').map(Number);
+    startDateTime.setHours(startHour, startMinute, 0, 0);
+
+    const endDateTime = new Date(endDate);
+    const [endHour, endMinute] = endTime.split(':').map(Number);
+    endDateTime.setHours(endHour, endMinute, 0, 0);
+
+    if (endDateTime <= startDateTime) {
+      Alert.alert('Error', 'End date and time must be after start date and time');
       return;
     }
 
     try {
-      // Get exercise ID from slug
-      const { data: exercise } = await supabase
-        .from('exercises')
-        .select('id')
-        .eq('slug', selectedExercise)
-        .single();
+      await socialService.initialize();
 
-      if (!exercise) {
-        Alert.alert('Error', 'Exercise not found');
+      // Get exercise IDs from slugs
+      const exerciseSlugs = Array.from(selectedExercises);
+      const { data: exercises } = await supabase
+        .from('exercises')
+        .select('id, slug')
+        .in('slug', exerciseSlugs);
+
+      if (!exercises || exercises.length === 0) {
+        Alert.alert('Error', 'Exercises not found');
         return;
       }
 
-      await socialService.initialize();
-      
-      // For VS mode, set deadline to end of today (midnight)
-      const deadline = new Date();
-      deadline.setHours(23, 59, 59, 999);
-      
-      const result = await socialService.createChallenge(
-        exercise.id,
-        'vs',
-        undefined, // No target reps for VS mode
-        deadline, // Deadline is midnight today
-        [selectedFriend]
+      // Create challenge for each selected exercise
+      // For now, we'll create separate challenges per exercise (as per user's choice C)
+      // In the future, we could use challenge_exercises junction table
+      const results = await Promise.all(
+        exercises.map(async (exercise) => {
+          return await socialService.createChallenge(
+            exercise.id,
+            'vs',
+            undefined, // No target reps for VS mode
+            endDateTime, // End date/time
+            participantIds,
+            startDateTime, // Start date/time
+            isRecurring // Recurring flag
+          );
+        })
       );
 
-      if (result.success) {
+      const allSuccess = results.every(r => r.success);
+      if (allSuccess) {
         Alert.alert('Success', 'VS Challenge created!', [
           { text: 'OK', onPress: onBack },
         ]);
       } else {
-        Alert.alert('Error', result.error || 'Failed to create challenge');
+        const errors = results.filter(r => !r.success).map(r => r.error).join(', ');
+        Alert.alert('Error', `Failed to create some challenges: ${errors}`);
       }
     } catch (error: any) {
       console.error('[ChallengeModeScreen] Error creating VS challenge:', error);
@@ -406,100 +555,120 @@ const VsModeScreen: React.FC<VsModeScreenProps> = ({ onBack }) => {
     <ScrollView style={styles.content} contentContainerStyle={styles.scrollContent}>
       <Text style={styles.sectionTitle}>VS. MODE</Text>
       <Text style={styles.sectionDescription}>
-        Compete head-to-head! Most reps by midnight wins. Scores update in real-time.
+        Compete head-to-head! Most reps wins. Scores update in real-time.
       </Text>
 
-      {/* Exercise Selection */}
+      {/* Exercise Selection - Multi-select */}
       <View style={styles.section}>
-        <Text style={styles.label}>Select Exercise</Text>
+        <Text style={styles.label}>Select Exercises</Text>
+        <Text style={styles.hintText}>You can select one or both exercises</Text>
         <View style={styles.exerciseButtons}>
           <TouchableOpacity
             style={[
               styles.exerciseButton,
-              selectedExercise === 'squat' && styles.exerciseButtonSelected,
+              selectedExercises.has('squat') && styles.exerciseButtonSelected,
             ]}
-            onPress={() => setSelectedExercise('squat')}
+            onPress={() => toggleExercise('squat')}
             activeOpacity={0.8}
           >
-            <Text
-              style={[
-                styles.exerciseButtonText,
-                selectedExercise === 'squat' && styles.exerciseButtonTextSelected,
-              ]}
-            >
-              Squats
-            </Text>
+            <View style={styles.exerciseButtonContent}>
+              {selectedExercises.has('squat') && (
+                <Ionicons name="checkmark-circle" size={20} color={UI_COLORS.PRIMARY} />
+              )}
+              {!selectedExercises.has('squat') && (
+                <View style={styles.checkboxEmpty} />
+              )}
+              <Text
+                style={[
+                  styles.exerciseButtonText,
+                  selectedExercises.has('squat') && styles.exerciseButtonTextSelected,
+                ]}
+              >
+                Squats
+              </Text>
+            </View>
           </TouchableOpacity>
           <TouchableOpacity
             style={[
               styles.exerciseButton,
-              selectedExercise === 'pushup' && styles.exerciseButtonSelected,
+              selectedExercises.has('pushup') && styles.exerciseButtonSelected,
             ]}
-            onPress={() => setSelectedExercise('pushup')}
+            onPress={() => toggleExercise('pushup')}
             activeOpacity={0.8}
           >
-            <Text
-              style={[
-                styles.exerciseButtonText,
-                selectedExercise === 'pushup' && styles.exerciseButtonTextSelected,
-              ]}
-            >
-              Push-ups
-            </Text>
+            <View style={styles.exerciseButtonContent}>
+              {selectedExercises.has('pushup') && (
+                <Ionicons name="checkmark-circle" size={20} color={UI_COLORS.PRIMARY} />
+              )}
+              {!selectedExercises.has('pushup') && (
+                <View style={styles.checkboxEmpty} />
+              )}
+              <Text
+                style={[
+                  styles.exerciseButtonText,
+                  selectedExercises.has('pushup') && styles.exerciseButtonTextSelected,
+                ]}
+              >
+                Push-ups
+              </Text>
+            </View>
           </TouchableOpacity>
         </View>
       </View>
 
-      {/* Friend Selection */}
+      {/* Start Date/Time */}
       <View style={styles.section}>
-        <Text style={styles.label}>Select Friend</Text>
-        {isLoadingFriends ? (
-          <View style={styles.loadingContainer}>
-            <ActivityIndicator size="large" color={UI_COLORS.PRIMARY} />
-            <Text style={styles.loadingText}>Loading friends...</Text>
+        <DateTimePicker
+          label="Start Date & Time"
+          selectedDate={startDate}
+          selectedTime={startTime}
+          onDateChange={setStartDate}
+          onTimeChange={setStartTime}
+        />
+      </View>
+
+      {/* End Date/Time */}
+      <View style={styles.section}>
+        <DateTimePicker
+          label="End Date & Time"
+          selectedDate={endDate}
+          selectedTime={endTime}
+          onDateChange={setEndDate}
+          onTimeChange={setEndTime}
+        />
+      </View>
+
+      {/* Recurring Option */}
+      <View style={styles.section}>
+        <View style={styles.recurringContainer}>
+          <View style={styles.recurringHeader}>
+            <Text style={styles.label}>Recurring Challenge</Text>
+            <Switch
+              value={isRecurring}
+              onValueChange={setIsRecurring}
+              trackColor={{ false: '#E0E0E0', true: UI_COLORS.PRIMARY + '80' }}
+              thumbColor={isRecurring ? UI_COLORS.PRIMARY : '#f4f3f4'}
+            />
           </View>
-        ) : friends.length === 0 ? (
-          <Text style={styles.emptyText}>No friends available. Add friends to start a challenge!</Text>
-        ) : (
-          <View style={styles.friendList}>
-            {friends.map((friend) => (
-              <TouchableOpacity
-                key={friend.id}
-                style={[
-                  styles.friendOption,
-                  selectedFriend === friend.userId && styles.friendOptionSelected,
-                ]}
-                onPress={() => setSelectedFriend(friend.userId)}
-                activeOpacity={0.8}
-              >
-                <View style={styles.friendAvatar}>
-                  <Ionicons name="person" size={20} color={UI_COLORS.PRIMARY} />
-                </View>
-                <Text
-                  style={[
-                    styles.friendName,
-                    selectedFriend === friend.userId && styles.friendNameSelected,
-                  ]}
-                >
-                  {friend.name}
-                </Text>
-                {selectedFriend === friend.userId && (
-                  <Ionicons name="checkmark-circle" size={24} color={UI_COLORS.SUCCESS} />
-                )}
-              </TouchableOpacity>
-            ))}
-          </View>
-        )}
+          {isRecurring && (
+            <View style={styles.recurringInfo}>
+              <Ionicons name="information-circle-outline" size={16} color={UI_COLORS.PRIMARY} />
+              <Text style={styles.recurringInfoText}>
+                This challenge will automatically restart after the end date with the same parameters.
+              </Text>
+            </View>
+          )}
+        </View>
       </View>
 
       {/* Start Button */}
       <TouchableOpacity
         style={[
           styles.createButton,
-          (!selectedExercise || !selectedFriend) && styles.createButtonDisabled,
+          (selectedExercises.size === 0 || participantIds.length === 0) && styles.createButtonDisabled,
         ]}
         onPress={handleStartChallenge}
-        disabled={!selectedExercise || !selectedFriend}
+        disabled={selectedExercises.size === 0 || participantIds.length === 0}
         activeOpacity={0.8}
       >
         <Text style={styles.createButtonText}>Start Challenge</Text>
@@ -602,13 +771,25 @@ const styles = StyleSheet.create({
     backgroundColor: 'white',
     borderRadius: 12,
     padding: 16,
-    alignItems: 'center',
     borderWidth: 2,
     borderColor: UI_COLORS.LIGHT,
   },
   exerciseButtonSelected: {
     borderColor: UI_COLORS.PRIMARY,
     backgroundColor: UI_COLORS.PRIMARY + '10',
+  },
+  exerciseButtonContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  checkboxEmpty: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: UI_COLORS.LIGHT,
   },
   exerciseButtonText: {
     fontSize: 16,
@@ -617,6 +798,38 @@ const styles = StyleSheet.create({
   },
   exerciseButtonTextSelected: {
     color: UI_COLORS.PRIMARY,
+  },
+  hintText: {
+    fontSize: 12,
+    color: UI_COLORS.DARK,
+    opacity: 0.6,
+    marginBottom: 12,
+    fontStyle: 'italic',
+  },
+  recurringContainer: {
+    backgroundColor: 'white',
+    borderRadius: 12,
+    padding: 16,
+  },
+  recurringHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  recurringInfo: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    marginTop: 12,
+    padding: 12,
+    backgroundColor: UI_COLORS.PRIMARY + '10',
+    borderRadius: 8,
+    gap: 8,
+  },
+  recurringInfoText: {
+    flex: 1,
+    fontSize: 13,
+    color: UI_COLORS.DARK,
+    lineHeight: 18,
   },
   inputContainer: {
     backgroundColor: 'white',

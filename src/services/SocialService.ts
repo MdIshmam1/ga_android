@@ -7,6 +7,8 @@ import {
   Group,
   GroupMember
 } from '../types/supabase';
+import { notificationService } from './NotificationService';
+import { achievementService } from './AchievementService';
 
 export interface FriendWithProfile extends Friendship {
   requester?: User;
@@ -22,27 +24,34 @@ export interface ChallengeWithDetails extends Challenge {
 class SocialService {
   private currentUserId: string | null = null;
 
+  // Check if user is authenticated (has a session)
+  private isAuthenticated(): boolean {
+    return this.currentUserId !== null;
+  }
+
   async initialize(userId?: string) {
     try {
       // If already initialized with the same user, return immediately
       if (this.currentUserId) {
         if (userId && this.currentUserId === userId) {
-          console.log('[SocialService] Already initialized with userId:', this.currentUserId);
-          return;
+          return; // Already initialized with this user
+        }
+        // If userId is undefined and we already have a currentUserId, don't re-initialize
+        if (!userId) {
+          return; // Already initialized, no need to re-check session
         }
         // If different user, re-initialize
+        if (__DEV__) {
         console.log('[SocialService] Re-initializing with new userId:', userId);
+        }
       }
 
       if (userId) {
         this.currentUserId = userId;
-        console.log('[SocialService] ✅ Initialized with userId:', userId);
         return;
       }
 
       // Auto-initialize from current session (use getSession instead of getUser - faster!)
-        // Auto-initializing from session (logging removed)
-      
       try {
         // Use getSession() instead of getUser() - it's faster and reads from local storage
         const { data: { session }, error } = await supabase.auth.getSession();
@@ -54,13 +63,9 @@ class SocialService {
         
         if (session?.user) {
           this.currentUserId = session.user.id;
-          // Auto-initialized from session (logging removed)
         } else {
-          // Only log as debug - this is expected during logout
-          // Don't log as warning to avoid noise during normal logout flow
-          if (__DEV__) {
-            console.log('[SocialService] ℹ️ No session found (expected during logout or before login)');
-          }
+          // No session - this is expected during logout or before login
+          this.currentUserId = null;
         }
       } catch (sessionError) {
         console.error('[SocialService] ❌ Failed to get session:', sessionError);
@@ -78,6 +83,11 @@ class SocialService {
     }
     if (!this.currentUserId) {
       return { success: false, error: 'No user logged in' };
+    }
+
+    // Check if user is authenticated
+    if (!this.isAuthenticated()) {
+      return { success: false, error: 'Please sign up to access social features' };
     }
 
     if (addresseeId === this.currentUserId) {
@@ -186,66 +196,33 @@ class SocialService {
       // The session token is pre-loaded in supabase.ts on module initialization
       console.log('[SocialService] Skipping session manipulation (setSession hangs) - relying on custom fetch token injection');
       
-      // Step 1: Get friendships (simple query)
-      // Try splitting the OR query into two separate queries to avoid RLS issues
+      // Step 1: Get friendships - run both queries in parallel for better performance
       console.log('[SocialService] Querying friendships with userId:', this.currentUserId);
       
-      let friendships1: any[] = [];
-      let friendships2: any[] = [];
-      let friendshipsError: any = null;
-      
-      try {
-        console.log('[SocialService] Query 1: Getting friendships where user is requester...');
-        console.log('[SocialService] Current user ID:', this.currentUserId);
-        
-        // Query without timeout wrapper (the custom fetch already has a 5s timeout)
-        const result1 = await supabase
+      // Run both queries in parallel
+      const [result1, result2] = await Promise.all([
+        supabase
           .from('friendships')
           .select('*')
           .eq('status', 'accepted')
-          .eq('requester_id', this.currentUserId);
-        
-        console.log('[SocialService] Query 1 completed. Has data:', !!result1.data, 'Has error:', !!result1.error);
-        if (result1.error) {
-          console.error('[SocialService] Query 1 error:', result1.error.message, 'Code:', result1.error.code, 'Details:', result1.error.details);
-        } else {
-          console.log('[SocialService] Query 1 success, count:', result1.data?.length || 0);
-        }
-        
-        friendships1 = result1.data || [];
-        if (result1.error) {
-          console.error('[SocialService] Query 1 error details:', JSON.stringify(result1.error, null, 2));
-          friendshipsError = result1.error;
-        } else {
-          console.log('[SocialService] Query 1 success:', friendships1.length, 'friendships');
-        }
-      } catch (err: any) {
-        console.error('[SocialService] Query 1 exception:', err?.message || err);
-        friendshipsError = err;
-      }
-      
-      try {
-        console.log('[SocialService] Query 2: Getting friendships where user is addressee...');
-        const result2 = await supabase
+          .eq('requester_id', this.currentUserId),
+        supabase
           .from('friendships')
           .select('*')
           .eq('status', 'accepted')
-          .eq('addressee_id', this.currentUserId);
+          .eq('addressee_id', this.currentUserId)
+      ]);
         
-        friendships2 = result2.data || [];
-        if (result2.error) {
-          console.error('[SocialService] Query 2 error:', result2.error);
-          friendshipsError = result2.error || friendshipsError;
-        } else {
-          console.log('[SocialService] Query 2 success:', friendships2.length, 'friendships');
-        }
-      } catch (err) {
-        console.error('[SocialService] Query 2 exception:', err);
-        friendshipsError = err || friendshipsError;
+      const friendships1 = result1.data || [];
+      const friendships2 = result2.data || [];
+      const friendshipsError = result1.error || result2.error;
+      
+      if (friendshipsError) {
+        console.error('[SocialService] Error getting friendships:', friendshipsError);
       }
       
       const friendships = [...friendships1, ...friendships2];
-      console.log('[SocialService] Total friendships found:', friendships.length, 'Error:', friendshipsError?.message || 'none');
+      console.log('[SocialService] Total friendships found:', friendships.length);
 
       if (friendshipsError) {
         console.error('[SocialService] Error getting friendships:', friendshipsError);
@@ -261,32 +238,34 @@ class SocialService {
         f.requester_id === this.currentUserId ? f.addressee_id : f.requester_id
       );
 
-      // Step 3: Get user details separately
-      const { data: users, error: usersError } = await supabase
+      // Step 3: Get user details and streaks in parallel
+      const [usersResult, streaksResult] = await Promise.allSettled([
+        supabase
         .from('users')
         .select('id, username, email')
-        .in('id', friendUserIds);
-
-      if (usersError) {
-        console.error('[SocialService] Error getting users:', usersError);
-        throw usersError;
-      }
-
-      const userMap = new Map((users || []).map(u => [u.id, u]));
-
-      // Step 4: Try to get streaks (don't fail if this errors)
-      let streakMap = new Map();
-      try {
-        const { data: streaks } = await supabase
+          .in('id', friendUserIds),
+        supabase
           .from('user_streaks')
           .select('user_id, current_streak')
-          .in('user_id', friendUserIds);
+          .in('user_id', friendUserIds)
+      ]);
 
-        if (streaks) {
-          streakMap = new Map(streaks.map((s: any) => [s.user_id, s.current_streak || 0]));
-        }
-      } catch (streakError) {
-        console.warn('[SocialService] Error getting streaks:', streakError);
+      // Handle users result
+      if (usersResult.status === 'rejected' || usersResult.value.error) {
+        const error = usersResult.status === 'rejected' ? usersResult.reason : usersResult.value.error;
+        console.error('[SocialService] Error getting users:', error);
+        throw error;
+      }
+
+      const users = usersResult.value.data || [];
+      const userMap = new Map(users.map(u => [u.id, u]));
+
+      // Handle streaks result (don't fail if this errors)
+      let streakMap = new Map();
+      if (streaksResult.status === 'fulfilled' && streaksResult.value.data) {
+        streakMap = new Map(streaksResult.value.data.map((s: any) => [s.user_id, s.current_streak || 0]));
+      } else if (streaksResult.status === 'rejected') {
+        console.warn('[SocialService] Error getting streaks:', streaksResult.reason);
       }
 
       // Step 5: Combine the data
@@ -414,18 +393,73 @@ class SocialService {
     mode: 'coop' | 'vs',
     targetReps?: number,
     deadline?: Date,
-    participantIds?: string[]
+    participantIds?: string[],
+    startDate?: Date,
+    isRecurring?: boolean
   ): Promise<{ success: boolean; challengeId?: string; error?: string }> {
     if (!this.currentUserId) {
       return { success: false, error: 'No user logged in' };
     }
 
     try {
+      // Check for duplicate active challenge of same type with same participants
+      if (participantIds && participantIds.length > 0) {
+        // Get all active/pending challenges where user is creator or participant
+        const { data: existingChallenges, error: checkError } = await supabase
+          .from('challenges')
+          .select(`
+            id,
+            mode,
+            status,
+            challenge_participants!inner (
+              user_id,
+              status
+            )
+          `)
+          .eq('mode', mode)
+          .in('status', ['pending', 'active'])
+          .or(`created_by.eq.${this.currentUserId},challenge_participants.user_id.eq.${this.currentUserId}`);
+
+        if (!checkError && existingChallenges) {
+          // Check each existing challenge to see if it has the same participants
+          for (const existingChallenge of existingChallenges) {
+            const existingParticipants = (existingChallenge.challenge_participants as any[]) || [];
+            const existingParticipantIds = existingParticipants
+              .filter(p => p.status === 'accepted' || p.status === 'pending')
+              .map(p => p.user_id);
+            
+            // Include creator in participant list
+            const allExistingParticipants = [
+              ...new Set([...existingParticipantIds, existingChallenge.created_by].filter(Boolean))
+            ];
+            
+            // Create set of all participants for new challenge (including creator)
+            const allNewParticipants = [
+              ...new Set([...participantIds, this.currentUserId])
+            ];
+
+            // Check if participants match (same users)
+            if (
+              allExistingParticipants.length === allNewParticipants.length &&
+              allExistingParticipants.every(id => allNewParticipants.includes(id)) &&
+              allNewParticipants.every(id => allExistingParticipants.includes(id))
+            ) {
+              return {
+                success: false,
+                error: `You already have an active ${mode === 'vs' ? 'VS' : 'CO-OP'} challenge with this user. Please complete or resign from the existing challenge first.`,
+              };
+            }
+          }
+        }
+      }
+
       console.log('[SocialService] Creating challenge:', {
         exerciseId,
         mode,
         targetReps,
         deadline: deadline?.toISOString(),
+        startDate: startDate?.toISOString(),
+        isRecurring,
         participantIds,
         currentUserId: this.currentUserId,
       });
@@ -439,6 +473,8 @@ class SocialService {
           mode,
           target_reps: targetReps || null,
           deadline: deadline?.toISOString() || null,
+          start_date: startDate?.toISOString() || null,
+          is_recurring: isRecurring || false,
           status: 'pending',
         })
         .select()
@@ -495,6 +531,44 @@ class SocialService {
         if (participantsError) {
           console.error('[SocialService] Error adding participants:', participantsError);
           // Don't throw - challenge was created, participants can be added later
+        } else {
+          // Create notifications for participants
+          try {
+            const { data: exerciseData } = await supabase
+              .from('exercises')
+              .select('name')
+              .eq('id', exerciseId)
+              .single();
+            
+            const exerciseName = exerciseData?.name || 'Unknown';
+            const challengeType = mode === 'vs' ? 'VS' : 'CO-OP';
+            
+            // Get creator's username for the notification
+            const { data: creatorData } = await supabase
+              .from('users')
+              .select('username, email')
+              .eq('id', this.currentUserId)
+              .single();
+            
+            const creatorName = creatorData?.username || creatorData?.email?.split('@')[0] || 'Someone';
+            
+            // Notify each participant
+            for (const userId of participantIds) {
+              await notificationService.createNotification(
+                userId,
+                'friend_challenge',
+                'New Challenge!',
+                `${creatorName} challenged you to a ${challengeType} challenge: ${exerciseName}`,
+                {
+                  challenge_id: challenge.id,
+                  friend_id: this.currentUserId,
+                }
+              );
+            }
+          } catch (notifError) {
+            console.error('[SocialService] Error creating challenge notifications:', notifError);
+            // Don't fail challenge creation if notifications fail
+          }
         }
       }
 
@@ -527,6 +601,38 @@ class SocialService {
       }
 
       console.log('[SocialService] Participant status updated to accepted');
+
+      // Notify challenge creator that challenge was accepted
+      try {
+        const { data: challenge } = await supabase
+          .from('challenges')
+          .select('created_by')
+          .eq('id', challengeId)
+          .single();
+        
+        if (challenge && challenge.created_by !== this.currentUserId) {
+          const { data: accepterData } = await supabase
+            .from('users')
+            .select('username, email')
+            .eq('id', this.currentUserId)
+            .single();
+          
+          const accepterName = accepterData?.username || accepterData?.email?.split('@')[0] || 'Someone';
+          
+          await notificationService.createNotification(
+            challenge.created_by,
+            'friend_challenge',
+            'Challenge Accepted!',
+            `${accepterName} accepted your challenge`,
+            {
+              challenge_id: challengeId,
+              friend_id: this.currentUserId,
+            }
+          );
+        }
+      } catch (notifError) {
+        console.error('[SocialService] Error creating acceptance notification:', notifError);
+      }
 
       // Check if all participants accepted and activate challenge
       const { data: participants, error: participantsError } = await supabase
@@ -584,6 +690,372 @@ class SocialService {
     } catch (error: any) {
       console.error('[SocialService] Error declining challenge:', error);
       return { success: false, error: error.message || 'Failed to decline challenge' };
+    }
+  }
+
+  /**
+   * Resign from a challenge
+   * VS Mode: Opponent automatically wins
+   * CO-OP Mode: Both participants lose
+   */
+  async resignChallenge(challengeId: string): Promise<{ success: boolean; error?: string }> {
+    if (!this.currentUserId) {
+      return { success: false, error: 'No user logged in' };
+    }
+
+    try {
+      // Get challenge details
+      const { data: challenge, error: challengeError } = await supabase
+        .from('challenges')
+        .select('*, exercises:exercise_id (*)')
+        .eq('id', challengeId)
+        .single();
+
+      if (challengeError) throw challengeError;
+      if (!challenge) {
+        return { success: false, error: 'Challenge not found' };
+      }
+
+      // Only allow resignation if challenge is pending or active
+      if (challenge.status !== 'pending' && challenge.status !== 'active') {
+        return { success: false, error: 'Can only resign from pending or active challenges' };
+      }
+
+      // Check if user is a participant
+      const { data: userParticipant, error: participantError } = await supabase
+        .from('challenge_participants')
+        .select('*')
+        .eq('challenge_id', challengeId)
+        .eq('user_id', this.currentUserId)
+        .single();
+
+      if (participantError || !userParticipant) {
+        return { success: false, error: 'You are not a participant in this challenge' };
+      }
+
+      // Check if user already resigned
+      if (userParticipant.resigned) {
+        return { success: false, error: 'You have already resigned from this challenge' };
+      }
+
+      // Get all participants
+      const { data: allParticipants, error: allParticipantsError } = await supabase
+        .from('challenge_participants')
+        .select('*, users:user_id (id, username, email)')
+        .eq('challenge_id', challengeId)
+        .in('status', ['accepted', 'pending']);
+
+      if (allParticipantsError) throw allParticipantsError;
+
+      // Get current progress for all participants
+      const { data: allProgress, error: progressError } = await supabase
+        .from('challenge_progress')
+        .select('*')
+        .eq('challenge_id', challengeId);
+
+      if (progressError) throw progressError;
+
+      const now = new Date().toISOString();
+      const challengeMode = challenge.mode;
+
+      // Start transaction-like operations
+      // Update the resigning user's participant record
+      const { error: updateResigningUserError } = await supabase
+        .from('challenge_participants')
+        .update({
+          resigned: true,
+          resigned_at: now,
+          final_result: 'resigned',
+        })
+        .eq('challenge_id', challengeId)
+        .eq('user_id', this.currentUserId);
+
+      if (updateResigningUserError) throw updateResigningUserError;
+
+      // Handle VS Mode: Opponent wins
+      if (challengeMode === 'vs') {
+        // Find the opponent (other participant)
+        const opponent = allParticipants?.find(p => p.user_id !== this.currentUserId);
+        
+        if (opponent) {
+          // Update opponent's participant record to win
+          const { error: updateOpponentError } = await supabase
+            .from('challenge_participants')
+            .update({
+              final_result: 'win',
+            })
+            .eq('challenge_id', challengeId)
+            .eq('user_id', opponent.user_id);
+
+          if (updateOpponentError) throw updateOpponentError;
+
+          // Update challenge: set winner and status
+          const { error: updateChallengeError } = await supabase
+            .from('challenges')
+            .update({
+              status: 'resigned',
+              resigned_by: this.currentUserId,
+              resigned_at: now,
+              end_reason: 'resigned',
+              winner_id: opponent.user_id,
+            })
+            .eq('id', challengeId);
+
+          if (updateChallengeError) throw updateChallengeError;
+
+          // Create history records
+          const resigningUserProgress = allProgress?.find(p => p.user_id === this.currentUserId);
+          const opponentProgress = allProgress?.find(p => p.user_id === opponent.user_id);
+
+          // History for resigning user (loss)
+          const { error: historyResigningError } = await supabase
+            .from('challenge_history')
+            .insert({
+              challenge_id: challengeId,
+              user_id: this.currentUserId,
+              exercise_id: challenge.exercise_id,
+              challenge_mode: 'vs',
+              target_reps: challenge.target_reps,
+              final_reps_completed: resigningUserProgress?.reps_completed || 0,
+              result: 'resigned',
+              opponent_user_id: opponent.user_id,
+              opponent_final_reps: opponentProgress?.reps_completed || 0,
+              challenge_start_date: challenge.start_date,
+              challenge_end_date: now,
+              end_reason: 'resigned',
+            });
+
+          if (historyResigningError) throw historyResigningError;
+
+          // History for opponent (win)
+          const { error: historyOpponentError } = await supabase
+            .from('challenge_history')
+            .insert({
+              challenge_id: challengeId,
+              user_id: opponent.user_id,
+              exercise_id: challenge.exercise_id,
+              challenge_mode: 'vs',
+              target_reps: challenge.target_reps,
+              final_reps_completed: opponentProgress?.reps_completed || 0,
+              result: 'win',
+              opponent_user_id: this.currentUserId,
+              opponent_final_reps: resigningUserProgress?.reps_completed || 0,
+              challenge_start_date: challenge.start_date,
+              challenge_end_date: now,
+              end_reason: 'resigned',
+            });
+
+          if (historyOpponentError) throw historyOpponentError;
+        }
+      } else {
+        // CO-OP Mode: Both participants lose
+        // Update challenge status
+        const { error: updateChallengeError } = await supabase
+          .from('challenges')
+          .update({
+            status: 'resigned',
+            resigned_by: this.currentUserId,
+            resigned_at: now,
+            end_reason: 'resigned',
+          })
+          .eq('id', challengeId);
+
+        if (updateChallengeError) throw updateChallengeError;
+
+        // Update all other participants to loss
+        const otherParticipants = allParticipants?.filter(p => p.user_id !== this.currentUserId) || [];
+        for (const participant of otherParticipants) {
+          const { error: updateParticipantError } = await supabase
+            .from('challenge_participants')
+            .update({
+              final_result: 'loss',
+            })
+            .eq('challenge_id', challengeId)
+            .eq('user_id', participant.user_id);
+
+          if (updateParticipantError) throw updateParticipantError;
+        }
+
+        // Create history records for all participants
+        for (const participant of allParticipants || []) {
+          const participantProgress = allProgress?.find(p => p.user_id === participant.user_id);
+          const otherParticipantsList = allParticipants?.filter(p => p.user_id !== participant.user_id) || [];
+          
+          // For CO-OP, we'll store the first other participant as opponent for reference
+          const opponentId = otherParticipantsList.length > 0 ? otherParticipantsList[0].user_id : null;
+          const opponentProgress = opponentId ? allProgress?.find(p => p.user_id === opponentId) : null;
+
+          const { error: historyError } = await supabase
+            .from('challenge_history')
+            .insert({
+              challenge_id: challengeId,
+              user_id: participant.user_id,
+              exercise_id: challenge.exercise_id,
+              challenge_mode: 'coop',
+              target_reps: challenge.target_reps,
+              final_reps_completed: participantProgress?.reps_completed || 0,
+              result: participant.user_id === this.currentUserId ? 'resigned' : 'loss',
+              opponent_user_id: opponentId,
+              opponent_final_reps: opponentProgress?.reps_completed || null,
+              challenge_start_date: challenge.start_date,
+              challenge_end_date: now,
+              end_reason: 'resigned',
+            });
+
+          if (historyError) throw historyError;
+        }
+      }
+
+      // Handle multi-exercise challenges (if challenge_exercises table exists)
+      // For now, we'll handle the primary exercise_id from challenges table
+      // Future enhancement: iterate through challenge_exercises if needed
+
+      // Stop recurring if challenge is recurring
+      if (challenge.is_recurring) {
+        const { error: stopRecurringError } = await supabase
+          .from('challenges')
+          .update({ is_recurring: false })
+          .eq('id', challengeId);
+
+        if (stopRecurringError) {
+          console.error('[SocialService] Error stopping recurring challenge:', stopRecurringError);
+          // Don't throw - resignation should still succeed
+        }
+      }
+
+      return { success: true };
+    } catch (error: any) {
+      console.error('[SocialService] Error resigning from challenge:', error);
+      return { success: false, error: error.message || 'Failed to resign from challenge' };
+    }
+  }
+
+  /**
+   * Get challenge history for a user
+   */
+  async getChallengeHistory(userId?: string): Promise<Array<{
+    id: string;
+    challenge_id: string;
+    exercise_name: string;
+    challenge_mode: 'coop' | 'vs';
+    target_reps: number | null;
+    final_reps_completed: number;
+    result: 'win' | 'loss' | 'draw' | 'resigned' | 'forfeit';
+    opponent_username: string | null;
+    opponent_final_reps: number | null;
+    challenge_start_date: string | null;
+    challenge_end_date: string | null;
+    end_reason: string | null;
+    created_at: string;
+  }>> {
+    const targetUserId = userId || this.currentUserId;
+    if (!targetUserId) {
+      return [];
+    }
+
+    try {
+      const { data: history, error } = await supabase
+        .from('challenge_history')
+        .select(`
+          *,
+          exercises:exercise_id (
+            id,
+            name,
+            slug
+          ),
+          opponent:opponent_user_id (
+            id,
+            username,
+            email
+          )
+        `)
+        .eq('user_id', targetUserId)
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+
+      return (history || []).map((record: any) => ({
+        id: record.id,
+        challenge_id: record.challenge_id,
+        exercise_name: record.exercises?.name || 'Unknown',
+        challenge_mode: record.challenge_mode,
+        target_reps: record.target_reps,
+        final_reps_completed: record.final_reps_completed,
+        result: record.result,
+        opponent_username: record.opponent?.username || record.opponent?.email?.split('@')[0] || null,
+        opponent_final_reps: record.opponent_final_reps,
+        challenge_start_date: record.challenge_start_date,
+        challenge_end_date: record.challenge_end_date,
+        end_reason: record.end_reason,
+        created_at: record.created_at,
+      }));
+    } catch (error: any) {
+      console.error('[SocialService] Error getting challenge history:', error);
+      return [];
+    }
+  }
+
+  /**
+   * Get user challenge statistics
+   */
+  async getUserChallengeStats(userId?: string): Promise<{
+    total_challenges: number;
+    wins: number;
+    losses: number;
+    draws: number;
+    resignations: number;
+    vs_mode_wins: number;
+    vs_mode_losses: number;
+    coop_mode_wins: number;
+    coop_mode_losses: number;
+    total_reps_completed: number;
+  } | null> {
+    const targetUserId = userId || this.currentUserId;
+    if (!targetUserId) {
+      return null;
+    }
+
+    try {
+      const { data: stats, error } = await supabase
+        .from('user_challenge_stats')
+        .select('*')
+        .eq('user_id', targetUserId)
+        .single();
+
+      if (error) {
+        // If no stats exist yet, return default values
+        if (error.code === 'PGRST116') {
+          return {
+            total_challenges: 0,
+            wins: 0,
+            losses: 0,
+            draws: 0,
+            resignations: 0,
+            vs_mode_wins: 0,
+            vs_mode_losses: 0,
+            coop_mode_wins: 0,
+            coop_mode_losses: 0,
+            total_reps_completed: 0,
+          };
+        }
+        throw error;
+      }
+
+      return {
+        total_challenges: stats?.total_challenges || 0,
+        wins: stats?.wins || 0,
+        losses: stats?.losses || 0,
+        draws: stats?.draws || 0,
+        resignations: stats?.resignations || 0,
+        vs_mode_wins: stats?.vs_mode_wins || 0,
+        vs_mode_losses: stats?.vs_mode_losses || 0,
+        coop_mode_wins: stats?.coop_mode_wins || 0,
+        coop_mode_losses: stats?.coop_mode_losses || 0,
+        total_reps_completed: stats?.total_reps_completed || 0,
+      };
+    } catch (error: any) {
+      console.error('[SocialService] Error getting user challenge stats:', error);
+      return null;
     }
   }
 
@@ -763,6 +1235,8 @@ class SocialService {
         mode: 'coop' as const, // Daily challenge is like a solo co-op
         target_reps: setting.target_reps,
         deadline: null, // Daily challenge resets at midnight
+        start_date: null,
+        is_recurring: false,
         status: 'active' as const,
         winner_id: null,
         created_at: new Date().toISOString(),
@@ -937,13 +1411,42 @@ class SocialService {
             .update({ status: 'completed' })
             .eq('id', challengeId);
 
-          // Update all progress statuses to completed
+          // Update all progress statuses to completed and notify all participants
           for (const participant of participants || []) {
             await supabase
               .from('challenge_progress')
               .update({ status: 'completed' })
               .eq('challenge_id', challengeId)
               .eq('user_id', participant.user_id);
+
+            // Get partner name for notifications
+            const partner = (participants || []).find((p: any) => p.user_id !== participant.user_id);
+            let partnerName: string | null = null;
+            
+            if (partner) {
+              const { data: partnerData } = await supabase
+                .from('users')
+                .select('username, email')
+                .eq('id', partner.user_id)
+                .single();
+              partnerName = partnerData?.username || partnerData?.email?.split('@')[0] || null;
+            }
+
+            // Create challenge win notification for co-op
+            await notificationService.createChallengeWinNotification(
+              participant.user_id,
+              challengeId,
+              partnerName || undefined,
+              'coop'
+            );
+
+            // Record challenge win achievement for all participants
+            await achievementService.initialize(participant.user_id);
+            await achievementService.recordChallengeWin(
+              challengeId,
+              partner?.user_id || null,
+              partnerName
+            );
           }
         } else {
           // Check if deadline passed and challenge failed
@@ -1006,6 +1509,55 @@ class SocialService {
               .eq('challenge_id', challengeId)
               .eq('user_id', participant.user_id);
           }
+
+          // Notify all participants of results and record achievement for winner
+          try {
+            const { data: winnerData } = winnerId ? await supabase
+              .from('users')
+              .select('username, email')
+              .eq('id', winnerId)
+              .single() : { data: null };
+            
+            const winnerName = winnerData?.username || winnerData?.email?.split('@')[0] || 'Unknown';
+            
+            for (const participant of participants || []) {
+              const isWinner = participant.user_id === winnerId;
+              
+              // Create challenge win notification
+              await notificationService.createChallengeWinNotification(
+                participant.user_id,
+                challengeId,
+                isWinner ? undefined : winnerName,
+                'vs'
+              );
+
+              // Record achievement for the winner
+              if (isWinner && winnerId) {
+                // Get opponent name for achievement context
+                const opponent = (participants || []).find((p: any) => p.user_id !== winnerId);
+                let opponentName: string | null = null;
+                
+                if (opponent) {
+                  const { data: opponentData } = await supabase
+                    .from('users')
+                    .select('username, email')
+                    .eq('id', opponent.user_id)
+                    .single();
+                  opponentName = opponentData?.username || opponentData?.email?.split('@')[0] || null;
+                }
+
+                // Record challenge win achievement
+                await achievementService.initialize(winnerId);
+                await achievementService.recordChallengeWin(
+                  challengeId,
+                  opponent?.user_id || null,
+                  opponentName
+                );
+              }
+            }
+          } catch (notifError) {
+            console.error('[SocialService] Error creating VS completion notifications:', notifError);
+          }
         }
       }
 
@@ -1059,6 +1611,35 @@ class SocialService {
         throw membersError;
       }
 
+      // Notify members (except creator) that they were added to the group
+      try {
+        const { data: creatorData } = await supabase
+          .from('users')
+          .select('username, email')
+          .eq('id', this.currentUserId)
+          .single();
+        
+        const creatorName = creatorData?.username || creatorData?.email?.split('@')[0] || 'Someone';
+        
+        for (const userId of memberIds || []) {
+          if (userId !== this.currentUserId) {
+            await notificationService.createNotification(
+              userId,
+              'group_added',
+              'Added to Group',
+              `${creatorName} added you to the group "${name}"`,
+              {
+                group_id: group.id,
+                friend_id: this.currentUserId,
+              }
+            );
+          }
+        }
+      } catch (notifError) {
+        console.error('[SocialService] Error creating group notifications:', notifError);
+        // Don't fail group creation if notifications fail
+      }
+
       console.log('[SocialService] ✅ Group created successfully:', group.id, 'with', members.length, 'members');
       return { success: true, groupId: group.id };
     } catch (error: any) {
@@ -1074,13 +1655,10 @@ class SocialService {
       console.log('[SocialService] Getting groups for user:', this.currentUserId);
       
       // Step 1: Get group memberships
-      console.log('[SocialService] Querying group_members for userId:', this.currentUserId);
       const { data: memberships, error: memberError } = await supabase
         .from('group_members')
         .select('group_id')
         .eq('user_id', this.currentUserId);
-
-      console.log('[SocialService] Group memberships query result - Error:', memberError?.message || 'none', 'Data:', memberships?.length || 0);
 
       if (memberError) {
         console.error('[SocialService] Error getting group memberships:', memberError);
@@ -1091,34 +1669,172 @@ class SocialService {
 
       const groupIds = memberships.map(m => m.group_id);
 
-      // Step 2: Get group details
-      const { data: groups, error: groupError } = await supabase
+      // Step 2: Get group details and member counts in parallel
+      const [groupsResult, memberCountsResult] = await Promise.allSettled([
+        supabase
         .from('groups')
         .select('*')
-        .in('id', groupIds);
+          .in('id', groupIds),
+        // Get all member counts in one query using a more efficient approach
+        Promise.all(groupIds.map(groupId =>
+          supabase
+            .from('group_members')
+            .select('*', { count: 'exact', head: true })
+            .eq('group_id', groupId)
+        ))
+      ]);
 
-      if (groupError) {
-        console.error('[SocialService] Error getting groups:', groupError);
-        throw groupError;
+      if (groupsResult.status === 'rejected' || groupsResult.value.error) {
+        const error = groupsResult.status === 'rejected' ? groupsResult.reason : groupsResult.value.error;
+        console.error('[SocialService] Error getting groups:', error);
+        throw error;
       }
 
-      // Step 3: Get member counts for each group
-      const groupsWithCounts = await Promise.all((groups || []).map(async (group) => {
-        const { count } = await supabase
-          .from('group_members')
-          .select('*', { count: 'exact', head: true })
-          .eq('group_id', group.id);
+      const groups = groupsResult.value.data || [];
+      const memberCounts = memberCountsResult.status === 'fulfilled' 
+        ? memberCountsResult.value.map((result: any) => result.count || 0)
+        : groups.map(() => 0);
 
-        return {
+      // Combine groups with their member counts
+      return groups.map((group, index) => ({
           ...group,
-          memberCount: count || 0
-        };
+        memberCount: memberCounts[index] || 0
       }));
-
-      return groupsWithCounts;
     } catch (error) {
       console.error('[SocialService] Error in getMyGroups:', error);
       return [];
+    }
+  }
+
+  async getGroupMembers(groupId: string): Promise<Array<{ userId: string; username: string | null }>> {
+    if (!this.currentUserId) {
+      await this.initialize();
+    }
+    if (!this.currentUserId) {
+      return [];
+    }
+
+    try {
+      const { data: members, error } = await supabase
+        .from('group_members')
+        .select(`
+          user_id,
+          users:user_id (
+            id,
+            username
+          )
+        `)
+        .eq('group_id', groupId);
+
+      if (error) {
+        console.error('[SocialService] Error getting group members:', error);
+        return [];
+      }
+
+      return (members || []).map((m: any) => ({
+        userId: m.user_id,
+        username: m.users?.username || null,
+      }));
+    } catch (error) {
+      console.error('[SocialService] Error getting group members:', error);
+      return [];
+    }
+  }
+
+  /**
+   * Process recurring challenges - create new challenges when recurring ones end
+   * This should be called periodically (e.g., via a cron job or scheduled task)
+   */
+  async processRecurringChallenges(): Promise<void> {
+    if (!this.currentUserId) {
+      await this.initialize();
+    }
+    if (!this.currentUserId) {
+      console.error('[SocialService] No user logged in for processing recurring challenges');
+      return;
+    }
+
+    try {
+      const now = new Date().toISOString();
+
+      // Find all recurring challenges that have ended (deadline has passed)
+      // and haven't been processed yet (status is still 'active' or 'completed')
+      const { data: expiredRecurringChallenges, error: fetchError } = await supabase
+        .from('challenges')
+        .select('*')
+        .eq('is_recurring', true)
+        .lte('deadline', now)
+        .in('status', ['active', 'completed', 'expired']);
+
+      if (fetchError) {
+        console.error('[SocialService] Error fetching recurring challenges:', fetchError);
+        return;
+      }
+
+      if (!expiredRecurringChallenges || expiredRecurringChallenges.length === 0) {
+        console.log('[SocialService] No recurring challenges to process');
+        return;
+      }
+
+      console.log(`[SocialService] Processing ${expiredRecurringChallenges.length} recurring challenges`);
+
+      // For each expired recurring challenge, create a new one with the same parameters
+      for (const oldChallenge of expiredRecurringChallenges) {
+        try {
+          // Calculate new start and end dates
+          // New start date = old end date
+          const oldEndDate = new Date(oldChallenge.deadline!);
+          const oldStartDate = oldChallenge.start_date ? new Date(oldChallenge.start_date) : new Date(oldChallenge.created_at);
+          
+          // Calculate duration
+          const durationMs = oldEndDate.getTime() - oldStartDate.getTime();
+          
+          // New start date is the old end date
+          const newStartDate = new Date(oldEndDate);
+          // New end date is start date + duration
+          const newEndDate = new Date(newStartDate.getTime() + durationMs);
+
+          // Get all participants from the old challenge
+          const { data: participants } = await supabase
+            .from('challenge_participants')
+            .select('user_id')
+            .eq('challenge_id', oldChallenge.id)
+            .eq('status', 'accepted');
+
+          const participantIds = participants
+            ?.filter(p => p.user_id !== oldChallenge.created_by)
+            .map(p => p.user_id) || [];
+
+          // Create new challenge with same parameters
+          const result = await this.createChallenge(
+            oldChallenge.exercise_id,
+            oldChallenge.mode,
+            oldChallenge.target_reps || undefined,
+            newEndDate,
+            participantIds,
+            newStartDate,
+            true // isRecurring
+          );
+
+          if (result.success) {
+            console.log(`[SocialService] ✅ Created recurring challenge ${result.challengeId} from ${oldChallenge.id}`);
+            
+            // Mark old challenge as expired if not already
+            if (oldChallenge.status !== 'expired') {
+              await supabase
+                .from('challenges')
+                .update({ status: 'expired' })
+                .eq('id', oldChallenge.id);
+            }
+          } else {
+            console.error(`[SocialService] ❌ Failed to create recurring challenge from ${oldChallenge.id}:`, result.error);
+          }
+        } catch (error: any) {
+          console.error(`[SocialService] Error processing recurring challenge ${oldChallenge.id}:`, error);
+        }
+      }
+    } catch (error: any) {
+      console.error('[SocialService] Error processing recurring challenges:', error);
     }
   }
 }

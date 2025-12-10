@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { UI_COLORS } from '../utils/constants';
+import { supabaseWorkoutService } from '../services/SupabaseWorkoutService';
 
 const { width: screenWidth } = Dimensions.get('window');
 
@@ -20,6 +21,8 @@ interface DatePickerProps {
 const DatePicker: React.FC<DatePickerProps> = ({ selectedDate, onDateChange }) => {
   const [showCalendar, setShowCalendar] = useState(false);
   const [currentMonth, setCurrentMonth] = useState(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1));
+  const [workoutDates, setWorkoutDates] = useState<string[]>([]);
+  const [loadingWorkoutDates, setLoadingWorkoutDates] = useState(false);
 
   const formatShortDate = (date: Date): string => {
     const options: Intl.DateTimeFormatOptions = { 
@@ -81,6 +84,34 @@ const DatePicker: React.FC<DatePickerProps> = ({ selectedDate, onDateChange }) =
     return new Date(date.getFullYear(), date.getMonth(), 1).getDay();
   };
 
+  const loadWorkoutDates = async () => {
+    if (!showCalendar) return;
+    
+    setLoadingWorkoutDates(true);
+    try {
+      await supabaseWorkoutService.initialize();
+      
+      // Get first and last day of current month
+      const year = currentMonth.getFullYear();
+      const month = currentMonth.getMonth();
+      const startDate = new Date(year, month, 1);
+      const endDate = new Date(year, month + 1, 0); // Last day of month
+      
+      const dates = await supabaseWorkoutService.getWorkoutDates(startDate, endDate);
+      setWorkoutDates(dates);
+    } catch (error) {
+      console.error('[DatePicker] Error loading workout dates:', error);
+    } finally {
+      setLoadingWorkoutDates(false);
+    }
+  };
+
+  useEffect(() => {
+    if (showCalendar) {
+      loadWorkoutDates();
+    }
+  }, [showCalendar, currentMonth]);
+
   const navigateMonth = (direction: 'prev' | 'next') => {
     const newMonth = new Date(currentMonth);
     if (direction === 'prev') {
@@ -97,6 +128,13 @@ const DatePicker: React.FC<DatePickerProps> = ({ selectedDate, onDateChange }) =
       onDateChange(newDate);
       setShowCalendar(false);
     }
+  };
+
+  const hasWorkout = (day: number): boolean => {
+    const year = currentMonth.getFullYear();
+    const month = currentMonth.getMonth();
+    const dateString = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    return workoutDates.includes(dateString);
   };
 
   const renderCalendar = () => {
@@ -148,13 +186,14 @@ const DatePicker: React.FC<DatePickerProps> = ({ selectedDate, onDateChange }) =
         <View style={styles.calendarGrid}>
           {days.map((day, index) => {
             if (day === null) {
-              return <View key={index} style={styles.dayCell} />;
+              return <View key={`empty-${index}`} style={styles.dayCell} />;
             }
 
             const date = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), day);
             const past = isPastDate(date);
             const today = isToday(date);
             const selected = isSelected(date);
+            const hasWorkoutOnDay = hasWorkout(day);
 
             return (
               <TouchableOpacity
@@ -167,16 +206,20 @@ const DatePicker: React.FC<DatePickerProps> = ({ selectedDate, onDateChange }) =
                 onPress={() => past || today ? selectDate(day) : undefined}
                 disabled={!past && !today}
               >
-                <Text
-                  style={[
-                    styles.dayText,
-                    selected && styles.selectedDayText,
-                    today && !selected && styles.todayText,
-                    !past && !today && styles.disabledDayText,
-                  ]}
-                >
-                  {day}
-                </Text>
+                {hasWorkoutOnDay ? (
+                  <Ionicons name="checkmark-circle" size={24} color={UI_COLORS.SUCCESS} />
+                ) : (
+                  <Text
+                    style={[
+                      styles.dayText,
+                      selected && styles.selectedDayText,
+                      today && !selected && styles.todayText,
+                      !past && !today && styles.disabledDayText,
+                    ]}
+                  >
+                    {day}
+                  </Text>
+                )}
               </TouchableOpacity>
             );
           })}
@@ -225,7 +268,7 @@ const DatePicker: React.FC<DatePickerProps> = ({ selectedDate, onDateChange }) =
       <Modal
         visible={showCalendar}
         transparent={true}
-        animationType="slide"
+        animationType="none"
         onRequestClose={() => setShowCalendar(false)}
       >
         <TouchableOpacity
@@ -244,6 +287,14 @@ const DatePicker: React.FC<DatePickerProps> = ({ selectedDate, onDateChange }) =
               </TouchableOpacity>
             </View>
             {renderCalendar()}
+            
+            {/* Legend */}
+            <View style={styles.legend}>
+              <View style={styles.legendItem}>
+                <Ionicons name="checkmark-circle" size={20} color={UI_COLORS.SUCCESS} />
+                <Text style={styles.legendText}>Workout logged</Text>
+              </View>
+            </View>
           </View>
         </TouchableOpacity>
       </Modal>
@@ -349,11 +400,11 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   dayCell: {
-    width: screenWidth / 7 - 6,
+    width: `${100 / 7}%`, // Exactly 1/7 of container width to ensure 7 cells per row
     aspectRatio: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    margin: 2,
+    padding: 4,
   },
   selectedDayCell: {
     backgroundColor: UI_COLORS.PRIMARY,
@@ -377,6 +428,22 @@ const styles = StyleSheet.create({
   },
   disabledDayText: {
     color: '#ccc',
+  },
+  legend: {
+    borderTopWidth: 1,
+    borderTopColor: '#E0E0E0',
+    paddingTop: 16,
+    marginTop: 20,
+    alignItems: 'center',
+  },
+  legendItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  legendText: {
+    fontSize: 14,
+    color: UI_COLORS.DARK,
   },
 });
 

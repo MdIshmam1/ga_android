@@ -5,6 +5,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import Orientation from 'react-native-orientation-locker';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 
 // Screens
@@ -26,8 +27,11 @@ import ProfileInformationScreen from './src/screens/ProfileInformationScreen';
 import ChangePasswordScreen from './src/screens/ChangePasswordScreen';
 import NotificationsScreen from './src/screens/NotificationsScreen';
 import OnboardingScreen, { isOnboardingComplete } from './src/screens/OnboardingScreen';
+import PhonePlacementGuideScreen from './src/screens/PhonePlacementGuideScreen';
+import FirstWorkoutTutorialScreen from './src/screens/FirstWorkoutTutorialScreen';
 import { UI_COLORS } from './src/utils/constants';
 import { AuthProvider, useAuth } from './src/contexts/AuthContext';
+import { supabase } from './src/services/supabase';
 
 // Types
 export type RootStackParamList = {
@@ -41,11 +45,13 @@ export type RootStackParamList = {
   MainTabs: undefined;
   Camera: undefined;
   WorkoutHistory: undefined;
-  ChallengeMode: undefined;
+  ChallengeMode: { participantIds?: string[]; friendId?: string; groupId?: string } | undefined;
   DailyChallenge: undefined;
   ProfileInformation: undefined;
   ChangePassword: undefined;
   Notifications: undefined;
+  PhonePlacementGuide: { exerciseType: 'pushups' | 'squats' };
+  FirstWorkoutTutorial: undefined;
 };
 
 export type TabParamList = {
@@ -119,7 +125,7 @@ function MainTabs() {
 }
 
 function AppNavigator() {
-  const { isAuthenticated, loading } = useAuth();
+  const { isAuthenticated, loading, user } = useAuth();
   const navigationRef = React.useRef<any>(null);
   const [isNavigationReady, setIsNavigationReady] = React.useState(false);
   const [hasCheckedOnboarding, setHasCheckedOnboarding] = React.useState(false);
@@ -404,10 +410,41 @@ function AppNavigator() {
     }
   };
 
+  // Helper function to check if user's email is verified
+  const checkEmailVerified = async (userId: string): Promise<boolean> => {
+    try {
+      const { data, error } = await supabase
+        .from('users')
+        .select('email_verified')
+        .eq('id', userId)
+        .single();
+      
+      if (error) {
+        console.log('[App] Error checking email_verified:', error.message, error.code);
+        // If column doesn't exist or other error, assume not verified for safety
+        return false;
+      }
+      
+      if (!data) {
+        console.log('[App] No user data found for email_verified check');
+        return false;
+      }
+      
+      // Explicitly check for true (handle null, false, undefined)
+      const isVerified = data.email_verified === true;
+      console.log('[App] email_verified check result:', isVerified, 'raw value:', data.email_verified);
+      return isVerified;
+    } catch (error) {
+      console.error('[App] Exception checking email_verified:', error);
+      // On any exception, assume not verified for safety
+      return false;
+    }
+  };
+
   // ========== FIX: Updated auth state navigation effect ==========
   useEffect(() => {
     // Add a small delay to allow deep links to process first
-    const timeoutId = setTimeout(() => {
+    const timeoutId = setTimeout(async () => {
       // Don't override navigation if we're processing a deep link
       if (isProcessingDeepLinkRef.current) {
         console.log('[App] 🚫 Auth navigation blocked: deep link processing');
@@ -433,20 +470,60 @@ function AppNavigator() {
         
         console.log('[App] Auth state check - isAuthenticated:', isAuthenticated, 'currentRoute:', currentRouteName);
         
-        // NEVER navigate away from ResetPassword regardless of auth state
-        if (currentRouteName === 'ResetPassword') {
-          console.log('[App] ✅ On ResetPassword screen, staying put');
+        // NEVER navigate away from these screens regardless of auth state
+        const protectedScreens = ['ResetPassword', 'FirstWorkoutTutorial', 'Onboarding', 'EnterCode'];
+        if (protectedScreens.includes(currentRouteName || '')) {
+          console.log('[App] ✅ On protected screen, staying put:', currentRouteName);
           return;
         }
         
-        if (isAuthenticated) {
-          if (currentRouteName !== 'MainTabs') {
-            console.log('[App] Authenticated, navigating to MainTabs');
+        if (isAuthenticated && user) {
+          // If user is already on EnterCode screen, don't check or navigate - let them stay there
+          if (currentRouteName === 'EnterCode') {
+            console.log('[App] User is on EnterCode screen, staying put');
+            return;
+          }
+          
+          // If user is on SignUp screen, let SignUpScreen handle navigation
+          // SignUpScreen will navigate to EnterCode with the password parameter
+          if (currentRouteName === 'SignUp') {
+            console.log('[App] User is on SignUp screen (signup in progress), staying put');
+            return;
+          }
+          
+          // Only check email_verified when user is on auth screens that need redirection
+          // This avoids unnecessary database queries when user is navigating normally
+          const authScreensToRedirectFrom = ['Login', 'ForgotPassword'];
+          if (authScreensToRedirectFrom.includes(currentRouteName || '')) {
+            // Check if email is verified before redirecting to MainTabs
+            const verified = await checkEmailVerified(user.id);
+            console.log('[App] Email verification status:', verified, 'for user:', user.id);
+            
+            if (!verified) {
+              // Not verified → EnterCode screen
+              console.log('[App] User not verified, redirecting to EnterCode');
+              navigationRef.current.reset({
+                index: 0,
+                routes: [{ 
+                  name: 'EnterCode', 
+                  params: { 
+                    email: user.email || '',
+                    type: 'email_verification' 
+                  } 
+                }],
+              });
+              return;
+            }
+            
+            // User is verified - redirect from auth screen to MainTabs
+            console.log('[App] Authenticated and verified user on auth screen, navigating to MainTabs');
             navigationRef.current.navigate('MainTabs');
           }
+          // If user is on any other screen (MainTabs, Camera, etc.), do nothing - let them navigate freely
         } else {
+          // Not authenticated - require signup after onboarding
           // Check if onboarding is needed
-          if (!isOnboardingComplete() && currentRouteName !== 'Onboarding') {
+          if (!isOnboardingComplete() && currentRouteName !== 'Onboarding' && currentRouteName !== 'FirstWorkoutTutorial') {
             console.log('[App] Onboarding not complete, navigating to Onboarding');
             navigationRef.current.reset({
               index: 0,
@@ -455,20 +532,31 @@ function AppNavigator() {
             return;
           }
           
-          const authScreens = ['Login', 'SignUp', 'ForgotPassword', 'ResetPassword', 'Onboarding'];
-          if (!authScreens.includes(currentRouteName || '')) {
-            console.log('[App] Not authenticated, navigating to Login');
-            navigationRef.current.reset({
-              index: 0,
-              routes: [{ name: 'Login' }],
-            });
+          // After onboarding, user must sign up - no guest access
+          const allowedUnauthScreens = ['Login', 'SignUp', 'ForgotPassword', 'ResetPassword', 'Onboarding', 'FirstWorkoutTutorial', 'EnterCode', 'SetNewPassword'];
+          if (!allowedUnauthScreens.includes(currentRouteName || '')) {
+            // If onboarding is complete, redirect to SignUp (mandatory)
+            if (isOnboardingComplete()) {
+              console.log('[App] Onboarding complete but not authenticated, navigating to SignUp');
+              navigationRef.current.reset({
+                index: 0,
+                routes: [{ name: 'SignUp' }],
+              });
+            } else {
+              // Otherwise, go to Login
+              console.log('[App] Not authenticated and onboarding incomplete, navigating to Login');
+              navigationRef.current.reset({
+                index: 0,
+                routes: [{ name: 'Login' }],
+              });
+            }
           }
         }
       }
     }, 500); // 500ms delay to allow deep links to process first
     
     return () => clearTimeout(timeoutId);
-  }, [isAuthenticated, loading, isNavigationReady, pendingPasswordReset]);
+  }, [isAuthenticated, loading, isNavigationReady, pendingPasswordReset, user]);
 
   // Clear pending reset when navigating away from ResetPassword
   useEffect(() => {
@@ -643,6 +731,20 @@ function AppNavigator() {
           }}
         />
         <Stack.Screen
+          name="PhonePlacementGuide"
+          component={PhonePlacementGuideScreen}
+          options={{
+            headerShown: false,
+          }}
+        />
+        <Stack.Screen
+          name="FirstWorkoutTutorial"
+          component={FirstWorkoutTutorialScreen}
+          options={{
+            headerShown: false,
+          }}
+        />
+        <Stack.Screen
           name="Notifications"
           component={NotificationsScreen}
           options={{
@@ -656,6 +758,11 @@ function AppNavigator() {
 }
 
 function App(): React.JSX.Element {
+  // Lock app to portrait mode on startup
+  useEffect(() => {
+    Orientation.lockToPortrait();
+  }, []);
+
   return (
     <SafeAreaProvider>
       <GestureHandlerRootView style={{ flex: 1 }}>

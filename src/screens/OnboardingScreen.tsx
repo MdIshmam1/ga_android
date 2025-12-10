@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
@@ -17,6 +17,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../../App';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { UI_COLORS } from '../utils/constants';
+import { tutorialService } from '../services/TutorialService';
 import WelcomeSlide from '../components/onboarding/WelcomeSlide';
 import HowItWorksSlide from '../components/onboarding/HowItWorksSlide';
 import PhonePlacementSlide from '../components/onboarding/PhonePlacementSlide';
@@ -85,6 +86,17 @@ const OnboardingScreen: React.FC = () => {
   const flatListRef = useRef<FlatList>(null);
   const scrollX = useRef(new Animated.Value(0)).current;
 
+  // Check if tutorial is in progress on mount - if so, navigate directly to FirstWorkoutTutorial
+  useEffect(() => {
+    if (tutorialService.isTutorialInProgress()) {
+      const timer = setTimeout(() => {
+        completeOnboarding();
+      }, 500);
+      return () => clearTimeout(timer);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleNext = () => {
     if (currentIndex < slides.length - 1) {
       flatListRef.current?.scrollToIndex({
@@ -103,16 +115,22 @@ const OnboardingScreen: React.FC = () => {
     }
   };
 
-  const handleSkip = () => {
-    completeOnboarding();
-  };
-
   const completeOnboarding = () => {
     setOnboardingComplete();
-    navigation.reset({
-      index: 0,
-      routes: [{ name: 'Login' }],
-    });
+    // Check if tutorial is in progress - if so, resume from FirstWorkoutTutorial
+    // Otherwise, navigate to FirstWorkoutTutorial to start fresh
+    if (tutorialService.isTutorialInProgress()) {
+      navigation.reset({
+        index: 0,
+        routes: [{ name: 'FirstWorkoutTutorial' }],
+      });
+    } else {
+      // Navigate to FirstWorkoutTutorial instead of Login
+      navigation.reset({
+        index: 0,
+        routes: [{ name: 'FirstWorkoutTutorial' }],
+      });
+    }
   };
 
   const handleGetStarted = () => {
@@ -187,11 +205,6 @@ const OnboardingScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'bottom']}>
-      {!isLastSlide && (
-        <TouchableOpacity style={styles.skipButton} onPress={handleSkip}>
-          <Text style={styles.skipText}>Skip</Text>
-        </TouchableOpacity>
-      )}
       <Animated.FlatList
         ref={flatListRef}
         data={slides}
@@ -218,13 +231,11 @@ const OnboardingScreen: React.FC = () => {
             </TouchableOpacity>
           )}
           {isFirstSlide && <View style={styles.backButton} />}
-          {!isLastSlide ? (
+          {!isLastSlide && (
             <TouchableOpacity style={styles.nextButton} onPress={handleNext}>
               <Text style={styles.nextButtonText}>Next</Text>
               <Ionicons name="arrow-forward" size={20} color="white" />
             </TouchableOpacity>
-          ) : (
-            <View style={styles.nextButton} />
           )}
         </View>
       </View>
@@ -236,18 +247,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#FFFFFF',
-  },
-  skipButton: {
-    position: 'absolute',
-    top: Platform.OS === 'ios' ? 60 : 20,
-    right: 20,
-    zIndex: 10,
-    padding: 8,
-  },
-  skipText: {
-    fontSize: 16,
-    color: UI_COLORS.DARK,
-    opacity: 0.6,
   },
   slide: {
     width,

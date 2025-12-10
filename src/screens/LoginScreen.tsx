@@ -39,17 +39,9 @@ const LoginScreen: React.FC = () => {
     }
   }, [authLoading]);
 
-  // Navigate when authenticated (separate effect to ensure it runs)
-  useEffect(() => {
-    if (!authLoading && isAuthenticated) {
-      console.log('[LoginScreen] User authenticated, navigating to MainTabs');
-      // Small delay to ensure navigation is ready
-      const timer = setTimeout(() => {
-        navigation.navigate('MainTabs');
-      }, 200);
-      return () => clearTimeout(timer);
-    }
-  }, [authLoading, isAuthenticated, navigation]);
+  // NOTE: Auto-navigation removed - App.tsx handles all auth navigation
+  // This ensures email_verified is checked before allowing MainTabs access
+  // Users who haven't verified email will be redirected to EnterCode by App.tsx
 
   const handleLogin = async () => {
     console.log('[LoginScreen] handleLogin called');
@@ -73,22 +65,10 @@ const LoginScreen: React.FC = () => {
         console.log('[LoginScreen] Login failed, showing alert');
         Alert.alert('Login Failed', result.error || 'Invalid email or password');
       } else {
-        console.log('[LoginScreen] Login successful, checking auth state...');
-        // Navigation should happen automatically via the useEffect that watches isAuthenticated
-        // But also try direct navigation as fallback
-        setTimeout(() => {
-          console.log('[LoginScreen] Checking auth state after delay, isAuthenticated:', isAuthenticated);
-          if (isAuthenticated) {
-            console.log('[LoginScreen] User is authenticated, navigating...');
-            navigation.navigate('MainTabs');
-          } else {
-            console.log('[LoginScreen] User not authenticated yet, waiting for state update...');
-            // Try navigation anyway after a bit more delay
-            setTimeout(() => {
-              navigation.navigate('MainTabs');
-            }, 1000);
-          }
-        }, 500);
+        console.log('[LoginScreen] Login successful - App.tsx will handle navigation');
+        // NOTE: Don't navigate directly to MainTabs here
+        // App.tsx's auth navigation effect will check email_verified
+        // and navigate appropriately (to MainTabs if verified, EnterCode if not)
       }
     } catch (error) {
       console.error('[LoginScreen] Login error caught:', error);

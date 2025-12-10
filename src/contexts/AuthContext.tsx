@@ -293,13 +293,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signOut = async () => {
     try {
       setIsLoading(true);
+      
+      // Clear cached profile data
+      try {
+        const { profileCacheService } = await import('../services/ProfileCacheService');
+        profileCacheService.clearAllCache();
+        console.log('[AuthProvider] Cleared profile cache');
+      } catch (cacheError) {
+        console.warn('[AuthProvider] Error clearing cache:', cacheError);
+      }
+      
+      // Sign out from Supabase
       const { error } = await supabase.auth.signOut();
       if (error) throw error;
       
+      // Clear user state
       setUser(null);
       setSession(null);
+      profileLoadInProgressRef.current.clear();
+      
+      console.log('[AuthProvider] Sign out successful');
     } catch (error) {
       console.error('[AuthProvider] Sign out error:', error);
+      throw error; // Re-throw so calling code can handle it
     } finally {
       setIsLoading(false);
     }

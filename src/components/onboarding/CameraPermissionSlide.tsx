@@ -5,8 +5,6 @@ import {
   StyleSheet,
   TouchableOpacity,
   Linking,
-  Alert,
-  PermissionsAndroid,
   Platform,
 } from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
@@ -57,41 +55,9 @@ const checkCameraPermission = async (): Promise<'undetermined' | 'granted' | 'de
   return 'undetermined';
 };
 
-const requestCameraPermission = async (): Promise<'granted' | 'denied'> => {
-  if (Camera) {
-    try {
-      const status = await Camera.requestCameraPermission();
-      return status;
-    } catch (error) {
-      console.error('[CameraPermission] Error requesting with vision camera:', error);
-    }
-  }
-  
-  // Fallback: Use react-native-permissions for Android
-  if (Platform.OS === 'android') {
-    try {
-      const granted = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CAMERA);
-      return granted === PermissionsAndroid.RESULTS.GRANTED ? 'granted' : 'denied';
-    } catch (error) {
-      console.error('[CameraPermission] Error requesting Android permission:', error);
-      Alert.alert('Error', 'Failed to request camera permission');
-    }
-  } else {
-    // iOS: Camera permission is typically requested automatically when accessing camera
-    // For now, show an alert directing user to settings
-    Alert.alert(
-      'Camera Permission',
-      'Please enable camera access in Settings > Privacy & Security > Camera',
-      [{ text: 'OK' }]
-    );
-  }
-  
-  return 'denied';
-};
 
 const CameraPermissionSlide: React.FC = () => {
   const [permissionStatus, setPermissionStatus] = useState<'undetermined' | 'granted' | 'denied'>('undetermined');
-  const [isRequesting, setIsRequesting] = useState(false);
 
   useEffect(() => {
     checkPermission();
@@ -103,19 +69,6 @@ const CameraPermissionSlide: React.FC = () => {
       setPermissionStatus(status);
     } catch (error) {
       console.error('[CameraPermission] Error checking status:', error);
-    }
-  };
-
-  const handleRequestPermission = async () => {
-    setIsRequesting(true);
-    try {
-      const status = await requestCameraPermission();
-      setPermissionStatus(status);
-    } catch (error) {
-      console.error('[CameraPermission] Error requesting:', error);
-      Alert.alert('Error', 'Failed to request camera permission');
-    } finally {
-      setIsRequesting(false);
     }
   };
 
@@ -155,9 +108,21 @@ const CameraPermissionSlide: React.FC = () => {
             ? "You're all set! We can now track your exercises and count your reps automatically."
             : permissionStatus === 'denied'
             ? "We need camera access to track your exercises. Please enable it in your device settings."
-            : "To track your exercises and count reps, we need access to your camera. Your privacy is important - video is processed on-device and never uploaded."
+            : "To track your exercises and count reps, we need access to your camera."
           }
         </Text>
+
+        {permissionStatus !== 'granted' && (
+          <View style={styles.warningNote}>
+            <Ionicons name="information-circle-outline" size={24} color={UI_COLORS.PRIMARY} />
+            <View style={styles.warningContent}>
+              <Text style={styles.warningTitle}>Permission Request</Text>
+              <Text style={styles.warningText}>
+                When you start your first workout, your device will prompt you for camera access. Please tap "Allow" to continue.
+              </Text>
+            </View>
+          </View>
+        )}
 
         {permissionStatus !== 'granted' && (
           <View style={styles.privacyNote}>
@@ -166,19 +131,6 @@ const CameraPermissionSlide: React.FC = () => {
               Video is processed locally on your device. We never store or upload your footage.
             </Text>
           </View>
-        )}
-
-        {permissionStatus === 'undetermined' && (
-          <TouchableOpacity 
-            style={styles.permissionButton}
-            onPress={handleRequestPermission}
-            disabled={isRequesting}
-          >
-            <Ionicons name="camera-outline" size={24} color="white" />
-            <Text style={styles.permissionButtonText}>
-              {isRequesting ? 'Requesting...' : 'Enable Camera Access'}
-            </Text>
-          </TouchableOpacity>
         )}
 
         {permissionStatus === 'denied' && (
@@ -247,6 +199,32 @@ const styles = StyleSheet.create({
     lineHeight: 26,
     textAlign: 'center',
     marginBottom: 24,
+  },
+  warningNote: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: PRIMARY_OPACITY_15,
+    padding: 16,
+    borderRadius: 12,
+    marginBottom: 16,
+    gap: 12,
+    borderLeftWidth: 3,
+    borderLeftColor: UI_COLORS.PRIMARY,
+  },
+  warningContent: {
+    flex: 1,
+  },
+  warningTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: UI_COLORS.DARK,
+    marginBottom: 6,
+  },
+  warningText: {
+    fontSize: 14,
+    color: UI_COLORS.DARK,
+    opacity: 0.8,
+    lineHeight: 20,
   },
   privacyNote: {
     flexDirection: 'row',

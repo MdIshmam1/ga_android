@@ -171,29 +171,73 @@ const EnterCodeScreen: React.FC = () => {
                 ]
               );
             } else if (signInData.session) {
-              // Successfully signed in, navigate to main tabs
-              console.log('[EnterCodeScreen] Successfully signed in, navigating to MainTabs');
-              navigation.navigate('MainTabs');
+              // Successfully signed in, mark email as verified in Supabase
+              console.log('[EnterCodeScreen] Successfully signed in, marking email as verified...');
+              const { data: { user } } = await supabase.auth.getUser();
+              
+              if (user) {
+                // Update Supabase (single source of truth)
+                const { error: updateError } = await supabase
+                  .from('users')
+                  .update({ email_verified: true })
+                  .eq('id', user.id);
+
+                if (updateError) {
+                  console.error('[EnterCodeScreen] Error updating email_verified:', updateError);
+                  // Continue anyway - user is signed in
+                } else {
+                  console.log('[EnterCodeScreen] Email marked as verified in database');
+                }
+              }
+              
+              // Navigate to main tabs using reset to prevent back navigation
+              console.log('[EnterCodeScreen] Navigating to MainTabs');
+              navigation.reset({
+                index: 0,
+                routes: [{ name: 'MainTabs' }],
+              });
             }
           } else {
             // No password provided, check if session exists
             const { data: { session } } = await supabase.auth.getSession();
             
             if (session) {
-              // User has a session, navigate to main tabs
-              navigation.navigate('MainTabs');
+              // User has a session, mark email as verified and navigate to main tabs
+              console.log('[EnterCodeScreen] Session exists, marking email as verified...');
+              const { data: { user } } = await supabase.auth.getUser();
+              
+              if (user) {
+                // Update Supabase (single source of truth)
+                const { error: updateError } = await supabase
+                  .from('users')
+                  .update({ email_verified: true })
+                  .eq('id', user.id);
+
+                if (updateError) {
+                  console.error('[EnterCodeScreen] Error updating email_verified:', updateError);
+                  // Continue anyway - user has session
+                } else {
+                  console.log('[EnterCodeScreen] Email marked as verified in database');
+                }
+              }
+              
+              // Navigate to main tabs using reset to prevent back navigation
+              navigation.reset({
+                index: 0,
+                routes: [{ name: 'MainTabs' }],
+              });
             } else {
               // No session and no password, navigate to login
-              Alert.alert(
-                'Success',
-                'Email verified successfully! You can now log in.',
-                [
-                  {
-                    text: 'OK',
-                    onPress: () => navigation.navigate('Login'),
-                  },
-                ]
-              );
+          Alert.alert(
+            'Success',
+            'Email verified successfully! You can now log in.',
+            [
+              {
+                text: 'OK',
+                onPress: () => navigation.navigate('Login'),
+              },
+            ]
+          );
             }
           }
         } else {

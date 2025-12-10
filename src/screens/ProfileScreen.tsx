@@ -28,6 +28,8 @@ import { supabase } from '../services/supabase';
 import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../../App';
+import { profileCacheService } from '../services/ProfileCacheService';
+import { AchievementsSkeleton, StreakSkeleton, ProfileHeaderSkeleton } from '../components/SkeletonLoader';
 
 interface AchievementStats {
   exerciseId: string;
@@ -46,24 +48,18 @@ type ProfileScreenNavigationProp = NativeStackNavigationProp<RootStackParamList>
 const ProfileScreen: React.FC = () => {
   const navigation = useNavigation<ProfileScreenNavigationProp>();
   const route = useRoute();
+  const { isAuthenticated } = useAuth();
   const { user, signOut, refreshUser } = useAuth();
   const [achievements, setAchievements] = useState<AchievementStats[]>([]);
-  const [dailyStreak, setDailyStreak] = useState<number>(0);
+  const [dailyStreak, setDailyStreak] = useState<number>(0); // Using count from streak object
   const [longestStreak, setLongestStreak] = useState<number>(0);
   const [refreshing, setRefreshing] = useState(false);
   const [expandedAchievements, setExpandedAchievements] = useState<Set<string>>(new Set());
-  const [expandedChallengeSections, setExpandedChallengeSections] = useState<Set<string>>(new Set(['social'])); // Social expanded by default
-  const [activeChallenges, setActiveChallenges] = useState<Array<{
-    id: string;
-    exerciseName: string;
-    mode: 'coop' | 'vs' | 'daily';
-    targetReps: number | null;
-    progress: number;
-    status: string;
-    isDaily: boolean;
-    isPending?: boolean;
-    creatorName?: string;
-  }>>([]);
+  
+  // Loading states for different sections
+  const [isInitialLoad, setIsInitialLoad] = useState(true);
+  const [isLoadingProfile, setIsLoadingProfile] = useState(true);
+  const [isLoadingAchievements, setIsLoadingAchievements] = useState(true);
   
   // Track if we should reopen settings modal when returning from sub-screens
   const [shouldReopenSettings, setShouldReopenSettings] = useState(false);
@@ -130,195 +126,148 @@ const ProfileScreen: React.FC = () => {
 
   const username = user?.username || user?.email?.split('@')[0] || 'User';
 
-  // Load profile data when component mounts or user changes
+  // Initialize cache service and load data when component mounts
   useEffect(() => {
     if (user?.id) {
-      loadProfileData();
+      profileCacheService.initialize(user.id);
+      loadProfileDataWithCache();
     }
-  }, [user?.id]); // Only depend on user ID, not the entire user object
+  }, [user?.id]);
 
-  // Also reload when screen comes into focus (in case data wasn't loaded on mount)
+  // Reload when screen comes into focus - use cached data for instant feel
   useFocusEffect(
     React.useCallback(() => {
       if (user?.id) {
-        loadProfileData();
+        profileCacheService.initialize(user.id);
+        loadProfileDataWithCache();
       }
     }, [user?.id])
   );
 
-  const loadProfileData = async () => {
+  /**
+   * Load profile data using cache service - stale-while-revalidate pattern
+   * Shows cached data instantly, refreshes in background
+   */
+  const loadProfileDataWithCache = async () => {
     try {
-      // Load user profile data - use user from context or get from authService
       const userId = user?.id || authService.getCurrentUser()?.id;
-      
-      if (userId) {
-        // Fetch full user profile from Supabase directly
-        const { supabase } = await import('../services/supabase');
-        const { data, error } = await supabase
-          .from('users')
-          .select('height, weight, gender, age, avatar_url')
-          .eq('id', userId)
-          .single();
-        
-        if (error) {
-          console.error('[ProfileScreen] Error loading profile data:', error);
-        }
-        
-        if (data) {
-          // Load height (stored in cm in database) - convert to user's preferred unit
-          if (data.height) {
-            if (heightUnit === 'cm') {
-              // Display in cm
-              setHeight(data.height.toFixed(1));
-              setHeightFeet('');
-              setHeightInches('');
-            } else {
-              // Display in ft/in - convert from cm
-              const totalInches = data.height / 2.54;
-              const feet = Math.floor(totalInches / 12);
-              const inches = Math.round(totalInches % 12);
-              setHeight(''); // Clear cm value
-              setHeightFeet(feet.toString());
-              setHeightInches(inches.toString());
-            }
-          } else {
-            setHeight('');
-            setHeightFeet('');
-            setHeightInches('');
-          }
-          
-          // Load weight (stored in kg in database) - convert to user's preferred unit
-          if (data.weight) {
-            // Convert from kg to the current unit preference
-            const weightInPreferredUnit = weightUnit === 'lbs' 
-              ? (data.weight / 0.453592).toFixed(1) 
-              : data.weight.toFixed(1);
-            setWeight(weightInPreferredUnit);
-          } else {
-            setWeight('');
-          }
-          
-          // Load gender
-          setGender(data.gender || '');
-          
-          // Load age
-          if (data.age) {
-            setAge(`${data.age}`);
-          } else {
-            setAge('');
-          }
-          
-          // Load profile image
-          setProfileImageUri(data.avatar_url || null);
-        } else {
-          // No data found - clear all fields
-          setHeight('');
-          setWeight('');
-          setGender('');
-          setAge('');
-          setHeightFeet('');
-          setHeightInches('');
-          setProfileImageUri(null);
-        }
+      if (!userId) return;
+
+      // Check if we have any cached data (determines if we show skeleton)
+      const hasCachedProfile = profileCacheService.hasCachedData('profile');
+      const hasCachedAchievements = profileCacheService.hasCachedData('achievements');
+      const hasCachedStreaks = profileCacheService.hasCachedData('streaks');
+
+      // Show skeleton only on first load when no cache exists
+      if (!hasCachedProfile) {
+        setIsLoadingProfile(true);
+      }
+      if (!hasCachedAchievements) {
+        setIsLoadingAchievements(true);
       }
 
-      // Load achievements, streaks, and active challenges
-      await supabaseWorkoutService.initialize();
-      const { socialService } = await import('../services/SocialService');
-      await socialService.initialize();
-      
-      // Loading challenges (logging removed for cleaner console)
-      const [stats, streak, longest, challenges] = await Promise.all([
-        supabaseWorkoutService.getAchievements(),
-        supabaseWorkoutService.getDailyStreak(),
-        supabaseWorkoutService.getLongestStreak(),
-        socialService.getActiveChallengesForUser(),
+      // Load profile from cache (instant) or fetch (shows skeleton)
+      const profilePromise = profileCacheService.getProfile();
+      const achievementsPromise = profileCacheService.getAchievements();
+      const streaksPromise = profileCacheService.getStreaks();
+
+      // Process profile data as it arrives
+      profilePromise.then(({ data: profile }) => {
+        if (profile) {
+          applyProfileData(profile);
+        }
+        setIsLoadingProfile(false);
+      });
+
+      // Process achievements as they arrive
+      achievementsPromise.then(({ data: stats }) => {
+        setAchievements(stats);
+        setIsLoadingAchievements(false);
+      });
+
+      // Process streaks as they arrive
+      streaksPromise.then(({ data: streaks }) => {
+        const streakCount = streaks.isFrozen ? streaks.lastStreakCount : streaks.current;
+        setDailyStreak(streakCount);
+        setLongestStreak(streaks.longest);
+      });
+
+      // Wait for all to complete
+      await Promise.all([profilePromise, achievementsPromise, streaksPromise]);
+      setIsInitialLoad(false);
+
+    } catch (error) {
+      console.error('[ProfileScreen] Error loading profile data:', error);
+      setIsLoadingProfile(false);
+      setIsLoadingAchievements(false);
+      setIsInitialLoad(false);
+    }
+  };
+
+  /**
+   * Apply profile data to state (handles unit conversions)
+   */
+  const applyProfileData = (data: { height: number | null; weight: number | null; gender: string | null; age: number | null; avatar_url: string | null }) => {
+    // Load height (stored in cm in database) - convert to user's preferred unit
+    if (data.height) {
+      if (heightUnit === 'cm') {
+        setHeight(data.height.toFixed(1));
+        setHeightFeet('');
+        setHeightInches('');
+      } else {
+        const totalInches = data.height / 2.54;
+        const feet = Math.floor(totalInches / 12);
+        const inches = Math.round(totalInches % 12);
+        setHeight('');
+        setHeightFeet(feet.toString());
+        setHeightInches(inches.toString());
+      }
+    } else {
+      setHeight('');
+      setHeightFeet('');
+      setHeightInches('');
+    }
+    
+    // Load weight (stored in kg in database) - convert to user's preferred unit
+    if (data.weight) {
+      const weightInPreferredUnit = weightUnit === 'lbs' 
+        ? (data.weight / 0.453592).toFixed(1) 
+        : data.weight.toFixed(1);
+      setWeight(weightInPreferredUnit);
+    } else {
+      setWeight('');
+    }
+    
+    setGender(data.gender || '');
+    setAge(data.age ? `${data.age}` : '');
+    setProfileImageUri(data.avatar_url || null);
+  };
+
+  /**
+   * Force refresh all data (for pull-to-refresh)
+   */
+  const loadProfileData = async () => {
+    try {
+      const userId = user?.id || authService.getCurrentUser()?.id;
+      if (!userId) return;
+
+      // Invalidate cache and force fresh fetch
+      profileCacheService.invalidateCache();
+
+      const [profileResult, achievementsResult, streaksResult] = await Promise.all([
+        profileCacheService.getProfile(true),
+        profileCacheService.getAchievements(true),
+        profileCacheService.getStreaks(true),
       ]);
-      
-      // Challenges loaded (logging removed for cleaner console)
-      
-      setAchievements(stats);
-      setDailyStreak(streak);
-      setLongestStreak(longest);
-      
-      // Deduplicate challenges by ID (in case same challenge appears in multiple lists)
-      const uniqueChallenges = challenges.filter((challenge, index, self) =>
-        index === self.findIndex(c => c.id === challenge.id)
-      );
-      
-      // Filter out challenges where user has declined (check participation status from challenge_participants)
-      const challengesWithoutDeclined = await Promise.all(
-        uniqueChallenges.map(async (challenge) => {
-          // For non-daily challenges, check if user has declined
-          if (!challenge.id?.startsWith('daily_') && user?.id) {
-            try {
-              const { supabase } = await import('../services/supabase');
-              const { data: participation } = await supabase
-                .from('challenge_participants')
-                .select('status')
-                .eq('challenge_id', challenge.id)
-                .eq('user_id', user.id)
-                .maybeSingle();
-              
-              // If user has declined, exclude this challenge
-              if (participation?.status === 'declined') {
-                return null;
-              }
-            } catch (error) {
-              // If error checking, include the challenge (better to show than hide)
-              console.error('[ProfileScreen] Error checking participation status:', error);
-            }
-          }
-          return challenge;
-        })
-      );
-      
-      // Filter out null values (declined challenges)
-      const filteredChallenges = challengesWithoutDeclined.filter(c => c !== null) as typeof uniqueChallenges;
-      
-      // Process challenges to get progress
-      const challengesWithProgress = await Promise.all(
-        filteredChallenges.map(async (challenge) => {
-          const isDaily = challenge.id?.startsWith('daily_') || false;
-          const isPending = challenge.status === 'pending';
-          let progress = 0;
-          
-          if (isDaily) {
-            // For daily challenge, get today's reps
-            const today = new Date();
-            const workouts = await supabaseWorkoutService.getWorkoutsForDate(today);
-            const exerciseSlug = challenge.exercise?.slug || '';
-            progress = workouts
-              .filter(w => w.exerciseId === exerciseSlug)
-              .reduce((sum, w) => sum + w.value, 0);
-          } else if (!isPending) {
-            // For active friend challenges, get progress from challenge_progress table
-            const progressData = await socialService.getChallengeProgress(challenge.id);
-            const userProgress = progressData.progress.find(p => p.user_id === user?.id);
-            progress = userProgress?.reps_completed || 0;
-          }
-          
-          // Get creator info for pending challenges
-          let creatorName = 'Unknown';
-          if (isPending && challenge.creator) {
-            creatorName = challenge.creator.username || challenge.creator.email?.split('@')[0] || 'Unknown';
-          }
-          
-          return {
-            id: challenge.id,
-            exerciseName: challenge.exercise?.name || 'Unknown',
-            mode: (isDaily ? 'daily' : challenge.mode) as 'coop' | 'vs' | 'daily',
-            targetReps: challenge.target_reps,
-            progress,
-            status: challenge.status || 'active',
-            isDaily,
-            isPending,
-            creatorName,
-          };
-        })
-      );
-      
-      setActiveChallenges(challengesWithProgress);
+
+      if (profileResult.data) {
+        applyProfileData(profileResult.data);
+      }
+      setAchievements(achievementsResult.data);
+      const streakCount = streaksResult.data.isFrozen ? streaksResult.data.lastStreakCount : streaksResult.data.current;
+      setDailyStreak(streakCount);
+      setLongestStreak(streaksResult.data.longest);
+
     } catch (error) {
       console.error('[ProfileScreen] Error loading profile data:', error);
     }
@@ -547,13 +496,29 @@ const ProfileScreen: React.FC = () => {
     try {
       const { data: { user: authUser } } = await supabase.auth.getUser();
       if (!authUser) {
+        console.error('[ProfileScreen] Upload failed: User not authenticated');
         throw new Error('User not authenticated');
       }
 
-      // Check if it's a local file URI
-      if (imageUri.startsWith('file://')) {
+      // Check if it's a local file path (not a URL)
+      // iOS paths can be: file:///... or /Users/... or /var/...
+      // Android paths can be: file:///... or content://...
+      const isLocalFile = !imageUri.startsWith('http://') && !imageUri.startsWith('https://');
+      
+      console.log('[ProfileScreen] Upload attempt:', { 
+        imageUri: imageUri.substring(0, 100) + '...', 
+        isLocalFile,
+        userId: authUser.id 
+      });
+
+      if (isLocalFile) {
         // For React Native, read file using react-native-fs and convert to ArrayBuffer
         const RNFS = require('react-native-fs');
+        
+        // Normalize the path - remove file:// prefix if present for RNFS
+        const normalizedPath = imageUri.startsWith('file://') 
+          ? imageUri.replace('file://', '') 
+          : imageUri;
         
         const fileExt = imageUri.split('.').pop()?.toLowerCase() || 'jpg';
         const fileName = `${authUser.id}-${Date.now()}.${fileExt}`;
@@ -562,8 +527,12 @@ const ProfileScreen: React.FC = () => {
         // Determine content type
         const contentType = fileExt === 'png' ? 'image/png' : 'image/jpeg';
 
+        console.log('[ProfileScreen] Reading file:', { normalizedPath, fileName, contentType });
+
         // Read file as base64
-        const base64Data = await RNFS.readFile(imageUri, 'base64');
+        const base64Data = await RNFS.readFile(normalizedPath, 'base64');
+        
+        console.log('[ProfileScreen] File read successfully, base64 length:', base64Data.length);
         
         // Convert base64 to Uint8Array for Supabase
         // Simple base64 decoder for React Native
@@ -584,6 +553,8 @@ const ProfileScreen: React.FC = () => {
           if (enc4 !== 64) result[j++] = ((enc3 & 3) << 6) | enc4;
         }
 
+        console.log('[ProfileScreen] Uploading to Supabase storage:', { filePath, contentType, dataSize: result.length });
+
         // Upload to Supabase storage using Uint8Array
         const { data, error } = await supabase.storage
           .from('avatars')
@@ -602,14 +573,18 @@ const ProfileScreen: React.FC = () => {
           throw error;
         }
 
+        console.log('[ProfileScreen] Upload successful:', data);
+
         // Get public URL
         const { data: urlData } = supabase.storage
           .from('avatars')
           .getPublicUrl(filePath);
 
+        console.log('[ProfileScreen] Public URL:', urlData.publicUrl);
         return urlData.publicUrl;
       } else {
         // If it's already a URL (from previous upload), just return it
+        console.log('[ProfileScreen] Image is already a URL, skipping upload');
         return imageUri;
       }
     } catch (error) {
@@ -863,6 +838,12 @@ const ProfileScreen: React.FC = () => {
               console.log('[ProfileScreen] Sign out initiated');
               await signOut();
               console.log('[ProfileScreen] Sign out completed');
+              
+              // Explicitly navigate to Login screen after logout
+              navigation.reset({
+                index: 0,
+                routes: [{ name: 'Login' }],
+              });
             } catch (error) {
               console.error('[ProfileScreen] Sign out error:', error);
               Alert.alert('Error', 'Failed to sign out. Please try again.');
@@ -929,175 +910,6 @@ const ProfileScreen: React.FC = () => {
             {/* Edit Icon */}
             <Ionicons name="chevron-forward" size={24} color={UI_COLORS.DARK} />
           </TouchableOpacity>
-        </View>
-
-        {/* Active Challenges Section */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Active Challenges</Text>
-          
-          {activeChallenges.length === 0 ? (
-            <View style={styles.emptyState}>
-              <Ionicons name="trophy-outline" size={48} color={UI_COLORS.LIGHT} />
-              <Text style={styles.emptyStateText}>
-                No active challenges{'\n'}
-                Start a challenge from the Home or Friends page
-              </Text>
-            </View>
-          ) : (
-            <>
-              {/* Social Challenges */}
-              <TouchableOpacity
-                style={styles.challengeSectionHeader}
-                onPress={() => {
-                  setExpandedChallengeSections(prev => {
-                    const newSet = new Set(prev);
-                    if (newSet.has('social')) {
-                      newSet.delete('social');
-                    } else {
-                      newSet.add('social');
-                    }
-                    return newSet;
-                  });
-                }}
-                activeOpacity={0.7}
-              >
-                <View style={styles.challengeSectionHeaderLeft}>
-                  <Ionicons 
-                    name={expandedChallengeSections.has('social') ? "chevron-down" : "chevron-forward"} 
-                    size={20} 
-                    color={UI_COLORS.DARK} 
-                  />
-                  <Ionicons name="people-outline" size={20} color={UI_COLORS.SECONDARY} style={styles.challengeSectionIcon} />
-                  <Text style={styles.challengeSectionTitle}>
-                    Social Challenges
-                  </Text>
-                  <Text style={styles.challengeSectionCount}>
-                    ({activeChallenges.filter(c => !c.isDaily).length})
-                  </Text>
-                </View>
-              </TouchableOpacity>
-              
-              {expandedChallengeSections.has('social') && (
-                <View style={styles.challengeSectionContent}>
-                  {activeChallenges.filter(c => !c.isDaily).length === 0 ? (
-                    <View style={styles.emptyChallengeState}>
-                      <Text style={styles.emptyChallengeText}>No social challenges</Text>
-                    </View>
-                  ) : (
-                    activeChallenges.filter(c => !c.isDaily).map((challenge) => {
-                      const progressPercent = challenge.targetReps 
-                        ? Math.min(100, (challenge.progress / challenge.targetReps) * 100)
-                        : 0;
-                      const isCompleted = challenge.targetReps && challenge.progress >= challenge.targetReps;
-                      
-                      // Pending challenges need acceptance
-                      if (challenge.isPending) {
-                return (
-                  <View key={`${challenge.id}-pending`} style={[styles.challengeCard, styles.pendingChallengeCard]}>
-                    <View style={styles.challengeHeader}>
-                      <View style={styles.challengeInfo}>
-                        <Ionicons 
-                          name="mail-outline" 
-                          size={20} 
-                          color={UI_COLORS.WARNING} 
-                        />
-                        <View style={styles.challengeInfoText}>
-                          <Text style={styles.challengeName}>
-                            {challenge.mode === 'coop' ? 'Co-op' : 'VS'} Challenge - {challenge.exerciseName}
-                          </Text>
-                          <Text style={styles.challengeCreator}>
-                            From: {challenge.creatorName}
-                          </Text>
-                        </View>
-                      </View>
-                    </View>
-                    <View style={styles.pendingChallengeActions}>
-                      <TouchableOpacity
-                        style={[styles.challengeActionButton, styles.acceptButton]}
-                        onPress={async () => {
-                          try {
-                            const { socialService } = await import('../services/SocialService');
-                            await socialService.initialize();
-                            const result = await socialService.acceptChallenge(challenge.id);
-                            if (result.success) {
-                              Alert.alert('Success', 'Challenge accepted!');
-                              await loadProfileData(); // Reload to refresh challenges
-                            } else {
-                              Alert.alert('Error', result.error || 'Failed to accept challenge');
-                            }
-                          } catch (error) {
-                            console.error('[ProfileScreen] Error accepting challenge:', error);
-                            Alert.alert('Error', 'Failed to accept challenge');
-                          }
-                        }}
-                      >
-                        <Ionicons name="checkmark" size={18} color="white" />
-                        <Text style={styles.challengeActionButtonText}>Accept</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={[styles.challengeActionButton, styles.declineButton]}
-                        onPress={async () => {
-                          try {
-                            const { socialService } = await import('../services/SocialService');
-                            await socialService.initialize();
-                            const result = await socialService.declineChallenge(challenge.id);
-                            if (result.success) {
-                              // Immediately remove the declined challenge from the UI
-                              setActiveChallenges(prev => prev.filter(c => c.id !== challenge.id));
-                              Alert.alert('Success', 'Challenge declined');
-                              // Reload to ensure everything is in sync
-                              await loadProfileData();
-                            } else {
-                              Alert.alert('Error', result.error || 'Failed to decline challenge');
-                            }
-                          } catch (error) {
-                            console.error('[ProfileScreen] Error declining challenge:', error);
-                            Alert.alert('Error', 'Failed to decline challenge');
-                          }
-                        }}
-                      >
-                        <Ionicons name="close" size={18} color="white" />
-                        <Text style={styles.challengeActionButtonText}>Decline</Text>
-                      </TouchableOpacity>
-                    </View>
-                  </View>
-                );
-              }
-              
-              // Active challenges show progress
-              return (
-                <View key={`${challenge.id}-${challenge.status || 'active'}`} style={styles.challengeCard}>
-                  <View style={styles.challengeHeader}>
-                    <View style={styles.challengeInfo}>
-                      <Ionicons 
-                        name={challenge.isDaily ? "calendar-outline" : challenge.mode === 'coop' ? "people-outline" : "trophy-outline"} 
-                        size={20} 
-                        color={UI_COLORS.PRIMARY} 
-                      />
-                      <Text style={styles.challengeName}>
-                        {challenge.isDaily ? 'Daily Challenge' : challenge.mode === 'coop' ? 'Co-op' : 'VS'} - {challenge.exerciseName}
-                      </Text>
-                    </View>
-                    {isCompleted && (
-                      <Ionicons name="checkmark-circle" size={24} color={UI_COLORS.SUCCESS} />
-                    )}
-                  </View>
-                  <View style={styles.challengeProgress}>
-                    <View style={styles.progressBarContainer}>
-                      <View style={[styles.progressBar, { width: `${progressPercent}%` }]} />
-                    </View>
-                    <Text style={styles.progressText}>
-                      {challenge.progress} / {challenge.targetReps || '∞'} reps
-                    </Text>
-                  </View>
-                </View>
-                      );
-                    })
-                  )}
-                </View>
-              )}
-            </>
-          )}
         </View>
 
         {/* Achievements Section */}
@@ -1218,14 +1030,17 @@ const ProfileScreen: React.FC = () => {
             )}
           </View>
 
-          {achievements.length === 0 && (
+          {/* Show skeleton on first load, empty state only after load completes with no data */}
+          {isLoadingAchievements && isInitialLoad ? (
+            <AchievementsSkeleton />
+          ) : !isLoadingAchievements && achievements.length === 0 ? (
             <View style={styles.emptyState}>
               <Text style={styles.emptyStateText}>
                 No achievements yet{'\n'}
                 Complete workouts to see your stats here
               </Text>
             </View>
-          )}
+          ) : null}
         </View>
       </ScrollView>
 
@@ -2183,139 +1998,6 @@ const styles = StyleSheet.create({
     opacity: 0.6,
     lineHeight: 24,
   },
-  challengeSectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 4,
-    marginBottom: 8,
-    borderRadius: 8,
-    backgroundColor: '#F9F9F9',
-  },
-  challengeSectionHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flex: 1,
-  },
-  challengeSectionIcon: {
-    marginLeft: 4,
-  },
-  challengeSectionTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: UI_COLORS.DARK,
-    flex: 1,
-  },
-  challengeSectionCount: {
-    fontSize: 14,
-    fontWeight: '500',
-    color: '#666',
-    marginRight: 8,
-  },
-  challengeSectionContent: {
-    marginLeft: 12,
-    marginBottom: 12,
-  },
-  emptyChallengeState: {
-    paddingVertical: 16,
-    paddingHorizontal: 12,
-    alignItems: 'center',
-  },
-  emptyChallengeText: {
-    fontSize: 14,
-    color: '#999',
-    fontStyle: 'italic',
-  },
-  challengeCard: {
-    backgroundColor: 'white',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.05,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  challengeHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  challengeInfo: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flex: 1,
-  },
-  challengeName: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: UI_COLORS.DARK,
-    flex: 1,
-  },
-  challengeProgress: {
-    gap: 8,
-  },
-  progressBarContainer: {
-    height: 8,
-    backgroundColor: UI_COLORS.LIGHT,
-    borderRadius: 4,
-    overflow: 'hidden',
-  },
-  progressBar: {
-    height: '100%',
-    backgroundColor: UI_COLORS.PRIMARY,
-    borderRadius: 4,
-  },
-  progressText: {
-    fontSize: 14,
-    color: UI_COLORS.DARK,
-    fontWeight: '500',
-  },
-  pendingChallengeCard: {
-    borderWidth: 2,
-    borderColor: UI_COLORS.WARNING,
-    backgroundColor: UI_COLORS.WARNING + '10',
-  },
-  challengeInfoText: {
-    flex: 1,
-  },
-  challengeCreator: {
-    fontSize: 12,
-    color: UI_COLORS.DARK,
-    opacity: 0.6,
-    marginTop: 4,
-  },
-  pendingChallengeActions: {
-    flexDirection: 'row',
-    gap: 12,
-    marginTop: 12,
-  },
-  challengeActionButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-    gap: 8,
-  },
-  acceptButton: {
-    backgroundColor: UI_COLORS.SUCCESS,
-  },
-  declineButton: {
-    backgroundColor: UI_COLORS.DANGER,
-  },
-  challengeActionButtonText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: 'white',
-  },
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.5)',
@@ -2725,6 +2407,15 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#666',
     lineHeight: 16,
+  },
+  anonymousSettingContainer: {
+    flex: 1,
+  },
+  anonymousSettingText: {
+    fontSize: 12,
+    color: UI_COLORS.DARK,
+    opacity: 0.6,
+    marginTop: 2,
   },
   logoutButton: {
     flexDirection: 'row',

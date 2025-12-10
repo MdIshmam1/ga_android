@@ -15,6 +15,11 @@ export interface PoseLandmarks {
   worldLandmarks?: Landmark[];
   timestamp: number;
   hasPose: boolean;
+  // Debug info from native coordinate transformation
+  viewWidth?: number;
+  viewHeight?: number;
+  cameraWidth?: number;
+  cameraHeight?: number;
 }
 
 export enum PoseLandmarkType {

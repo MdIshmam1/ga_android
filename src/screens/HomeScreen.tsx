@@ -24,6 +24,11 @@ import { useFocusEffect } from '@react-navigation/native';
 import StreakCalendarModal from '../components/StreakCalendarModal';
 import StreakCelebrationModal from '../components/StreakCelebrationModal';
 import { socialService } from '../services/SocialService';
+import NotificationDropdown from '../components/NotificationDropdown';
+import { notificationService } from '../services/NotificationService';
+import { pushNotificationService } from '../services/PushNotificationService';
+import { Notification } from '../types/supabase';
+import { profileCacheService } from '../services/ProfileCacheService';
 
 type HomeScreenNavigationProp = CompositeNavigationProp<
   BottomTabNavigationProp<TabParamList, 'Home'>,
@@ -36,13 +41,19 @@ const EXERCISE_CARD_WIDTH = (screenWidth - 20 - 20 - (4 * 12)) / 5;
 
 const HomeScreen: React.FC = () => {
   const navigation = useNavigation<HomeScreenNavigationProp>();
-  const { user, refreshUser } = useAuth();
-  const [dailyStreak, setDailyStreak] = useState<number>(0);
+  const { user, refreshUser, isAuthenticated } = useAuth();
+  const [dailyStreak, setDailyStreak] = useState<{ count: number; isFrozen: boolean; lastStreakCount: number }>({
+    count: 0,
+    isFrozen: false,
+    lastStreakCount: 0,
+  });
   const [hasDailyChallenge, setHasDailyChallenge] = useState<boolean>(false);
   const [isTodayCompleted, setIsTodayCompleted] = useState<boolean>(false);
   const [showCelebration, setShowCelebration] = useState<boolean>(false);
   const [showCalendar, setShowCalendar] = useState<boolean>(false);
   const previousCompletionStateRef = useRef<boolean | undefined>(undefined);
+  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [showNotifications, setShowNotifications] = useState<boolean>(false);
   const [dailyChallenges, setDailyChallenges] = useState<Array<{
     id: string;
     exerciseName: string;
@@ -56,6 +67,13 @@ const HomeScreen: React.FC = () => {
 
   const loadProfileData = useCallback(async () => {
     try {
+      // User must be authenticated to access this screen
+      if (!isAuthenticated || !user?.id) {
+        console.warn('[HomeScreen] User not authenticated, this should not happen');
+        return;
+      }
+
+      // Load from Supabase
       await supabaseWorkoutService.initialize();
       await socialService.initialize();
       
@@ -75,39 +93,101 @@ const HomeScreen: React.FC = () => {
       }
 
       // Load daily challenges
-      const challenges = await socialService.getActiveChallengesForUser();
-      const dailyChallengeList = challenges
-        .filter(c => c.id?.startsWith('daily_'))
-        .map(async (challenge) => {
-          // Get today's reps for this exercise
+      let resolvedChallenges: Array<{
+        id: string;
+        exerciseName: string;
+        targetReps: number | null;
+        progress: number;
+        isCompleted: boolean;
+      }> = [];
+      
+      try {
+        const challenges = await socialService.getActiveChallengesForUser();
+        const dailyChallenges = challenges.filter(c => c.id?.startsWith('daily_'));
+        
+        if (dailyChallenges.length > 0) {
+          // Fetch today's workouts ONCE (not per challenge)
           const today = new Date();
           const workouts = await supabaseWorkoutService.getWorkoutsForDate(today);
-          const exerciseSlug = challenge.exercise?.slug || '';
-          const progress = workouts
-            .filter(w => w.exerciseId === exerciseSlug)
-            .reduce((sum, w) => sum + w.value, 0);
           
-          const targetReps = challenge.target_reps || null;
-          const isCompleted = targetReps ? progress >= targetReps : false;
+          // Calculate progress for each daily challenge using the same workouts array
+          resolvedChallenges = dailyChallenges.map((challenge) => {
+            const exerciseSlug = challenge.exercise?.slug || '';
+            
+            if (!exerciseSlug) {
+              console.warn('[HomeScreen] Daily challenge missing exercise slug:', challenge.id);
+              return null;
+            }
+            
+            // Filter workouts for this exercise and sum reps
+            const progress = workouts
+              .filter(w => w.exerciseId === exerciseSlug)
+              .reduce((sum, w) => sum + w.value, 0);
+            
+            const targetReps = challenge.target_reps || null;
+            const isCompleted = targetReps ? progress >= targetReps : false;
+            
+            if (__DEV__) {
+              console.log(`[HomeScreen] Daily challenge progress - ${exerciseSlug}: ${progress}/${targetReps || 'N/A'} (${isCompleted ? 'completed' : 'in progress'})`);
+            }
+            
+            return {
+              id: challenge.id,
+              exerciseName: challenge.exercise?.name || 'Unknown',
+              targetReps,
+              progress,
+              isCompleted,
+            };
+          }).filter((c): c is NonNullable<typeof c> => c !== null); // Remove nulls
           
-          return {
-            id: challenge.id,
-            exerciseName: challenge.exercise?.name || 'Unknown',
-            targetReps,
-            progress,
-            isCompleted,
-          };
-        });
-      
-      const resolvedChallenges = await Promise.all(dailyChallengeList);
-      setDailyChallenges(resolvedChallenges);
+          setDailyChallenges(resolvedChallenges);
+        } else {
+          setDailyChallenges([]);
+        }
+      } catch (challengeError) {
+        console.error('[HomeScreen] Error loading daily challenges:', challengeError);
+        setDailyChallenges([]);
+      }
+
+      // Check if user has daily challenge, if not, create setup notification
+      if (resolvedChallenges.length === 0 && user?.id) {
+        try {
+          await notificationService.initialize(user.id);
+          await notificationService.createDailyChallengeSetupNotification(user.id);
+        } catch (notifError) {
+          console.error('[HomeScreen] Error creating daily challenge setup notification:', notifError);
+        }
+      }
+
+      // Schedule streak warning if daily challenge is not completed
+      // This will send a notification at 8 PM if the challenge isn't done
+      if (resolvedChallenges.length > 0 && user?.id) {
+        try {
+          await pushNotificationService.initialize(user.id);
+          const isCompleted = await supabaseWorkoutService.isTodayChallengeCompleted();
+          
+          if (!isCompleted) {
+            // Schedule 8 PM warning
+            await pushNotificationService.scheduleStreakWarning();
+          } else {
+            // Cancel warning if already completed
+            await pushNotificationService.cancelStreakWarning();
+          }
+        } catch (pushError) {
+          console.error('[HomeScreen] Error scheduling streak warning:', pushError);
+        }
+      }
     } catch (error) {
       console.error('[HomeScreen] Error loading profile data:', error);
     }
-  }, []);
+  }, [user?.id, isAuthenticated]);
 
   const checkForCompletion = useCallback(async () => {
     try {
+      if (!isAuthenticated || !user?.id) {
+        return;
+      }
+
       // Add a small delay to ensure database updates are committed
       await new Promise<void>(resolve => setTimeout(() => resolve(), 500));
       
@@ -117,11 +197,7 @@ const HomeScreen: React.FC = () => {
       // Store the previous state before updating
       const wasCompleted = previousCompletionStateRef.current;
       
-      console.log('[HomeScreen] Checking completion:', {
-        wasCompleted,
-        completed,
-        willShowCelebration: wasCompleted !== undefined && !wasCompleted && completed
-      });
+      // Removed verbose logging to prevent log spam
       
       // If it was not completed before but is now, show celebration
       // Only show if we have a previous state to compare (not on initial load)
@@ -135,29 +211,75 @@ const HomeScreen: React.FC = () => {
     } catch (error) {
       console.error('[HomeScreen] Error checking completion:', error);
     }
-  }, []);
+  }, [isAuthenticated]);
 
+  const loadNotifications = useCallback(async () => {
+    try {
+      await notificationService.initialize(user?.id);
+      const notifs = await notificationService.getNotifications();
+      setNotifications(notifs);
+    } catch (error) {
+      console.error('[HomeScreen] Error loading notifications:', error);
+    }
+  }, [user?.id]);
+
+  const handleNotificationDismiss = useCallback((notificationId: string) => {
+    setNotifications(prev => prev.filter(n => n.id !== notificationId));
+    // Reload to ensure sync
+    loadNotifications();
+  }, [loadNotifications]);
+
+  // Load profile data on mount only
   useEffect(() => {
-    loadProfileData();
-  }, [loadProfileData]);
+    const initializeAndPreload = async () => {
+      await loadProfileData();
+      await loadNotifications();
+      
+      // Preload profile/friends data for other screens in background
+      // This gives instant navigation feel when user taps Profile or Friends
+      if (user?.id) {
+        profileCacheService.initialize(user.id);
+        profileCacheService.preloadAll(); // Fire and forget
+      }
+    };
+    
+    initializeAndPreload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []); // Only run on mount
 
   // Reload when screen comes into focus to check for daily challenge updates
   useFocusEffect(
     useCallback(() => {
-      // Refresh user data to pick up any profile changes (like username updates)
-      refreshUser().then(() => {
-        // Check for completion first, then load profile data
-        // This ensures we detect the completion change before updating the state
-        checkForCompletion().then(() => {
-          loadProfileData();
-        });
-      });
-    }, [refreshUser, checkForCompletion, loadProfileData])
+      let isMounted = true;
+      
+      const refresh = async () => {
+        // Refresh user data to pick up any profile changes (like username updates)
+        await refreshUser();
+        if (!isMounted) return;
+        
+      // Check for completion first, then load profile data
+      // This ensures we detect the completion change before updating the state
+        await checkForCompletion();
+        if (!isMounted) return;
+        
+        await loadProfileData();
+        await loadNotifications();
+      };
+      
+      refresh();
+      
+      return () => {
+        isMounted = false;
+      };
+    }, [refreshUser, checkForCompletion, loadProfileData, loadNotifications, isAuthenticated])
   );
 
   const handleExercisePress = (exerciseId: string) => {
-    // Navigate to camera screen
-    navigation.navigate('Camera');
+    if (exerciseId === 'squat') {
+      navigation.navigate('PhonePlacementGuide', { exerciseType: 'squats' });
+    } else if (exerciseId === 'pushup') {
+      navigation.navigate('PhonePlacementGuide', { exerciseType: 'pushups' });
+    }
   };
 
   const getExerciseIcon = (exerciseId: string) => {
@@ -182,6 +304,20 @@ const HomeScreen: React.FC = () => {
         {/* Welcome Message */}
         <View style={styles.welcomeSection}>
           <Text style={styles.welcomeText}>Welcome, {username}!</Text>
+          <TouchableOpacity
+            style={styles.notificationIcon}
+            onPress={() => setShowNotifications(true)}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <Ionicons name="notifications-outline" size={24} color={UI_COLORS.DARK} />
+            {notifications.filter(n => !n.read).length > 0 && (
+              <View style={styles.notificationBadge}>
+                <Text style={styles.notificationBadgeText}>
+                  {notifications.filter(n => !n.read).length}
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
         </View>
 
         {/* Main Action Buttons */}
@@ -189,7 +325,7 @@ const HomeScreen: React.FC = () => {
           {/* Main Record Workout Button */}
           <TouchableOpacity
             style={styles.mainButton}
-            onPress={() => handleExercisePress('')}
+            onPress={() => navigation.navigate('Camera')}
             activeOpacity={0.8}
           >
             <Ionicons name="videocam" size={48} color="white" />
@@ -249,11 +385,17 @@ const HomeScreen: React.FC = () => {
 
         {/* Daily Goals Section */}
         {dailyChallenges.length > 0 && (() => {
-          // Calculate overall progress
-          const totalProgress = dailyChallenges.reduce((sum, c) => sum + c.progress, 0);
+          // Calculate overall progress using weighted average by target reps
+          // Each goal's completion is capped at 100% (extra reps don't count)
           const totalTargets = dailyChallenges.reduce((sum, c) => sum + (c.targetReps || 0), 0);
-          const overallProgressPercent = totalTargets > 0 
-            ? Math.min(100, (totalProgress / totalTargets) * 100)
+          const overallProgressPercent = totalTargets > 0
+            ? dailyChallenges.reduce((sum, challenge) => {
+                if (!challenge.targetReps) return sum;
+                // Cap each goal's completion at 100%
+                const goalCompletion = Math.min(100, (challenge.progress / challenge.targetReps) * 100);
+                // Weight by target reps: (completion% / 100) * targetReps
+                return sum + (goalCompletion / 100) * challenge.targetReps;
+              }, 0) / totalTargets * 100
             : 0;
           const allCompleted = dailyChallenges.every(c => c.isCompleted);
           
@@ -298,7 +440,7 @@ const HomeScreen: React.FC = () => {
                       styles.progressBar, 
                       { 
                         width: `${Math.max(overallProgressPercent, 2)}%`,
-                        backgroundColor: getProgressColor(overallProgressPercent)
+                        backgroundColor: '#3B82F6' // Blue for overall completion bar
                       }
                     ]} />
                   </View>
@@ -313,7 +455,6 @@ const HomeScreen: React.FC = () => {
                         : 0;
                       // Ensure minimum 2% width to show the bar is active even at 0
                       const displayPercent = Math.max(progressPercent, 2);
-                      const barColor = getProgressColor(progressPercent);
                       
                       return (
                         <View key={challenge.id} style={[styles.dailyChallengeItem, index > 0 && styles.dailyChallengeItemSpacing]}>
@@ -340,21 +481,9 @@ const HomeScreen: React.FC = () => {
                                 styles.progressBar, 
                                 { 
                                   width: `${displayPercent}%`,
-                                  backgroundColor: barColor
+                                  backgroundColor: UI_COLORS.DANGER // Red for individual exercise bars
                                 }
                               ]} />
-                            </View>
-                            {/* Progress milestones */}
-                            <View style={styles.milestoneContainer}>
-                              {[25, 50, 75, 100].map((milestone) => (
-                                <View 
-                                  key={milestone} 
-                                  style={[
-                                    styles.milestone,
-                                    progressPercent >= milestone && styles.milestoneReached
-                                  ]} 
-                                />
-                              ))}
                             </View>
                           </View>
                         </View>
@@ -376,28 +505,30 @@ const HomeScreen: React.FC = () => {
           );
         })()}
 
-        {/* Streak Section - Only show if streak > 0 */}
-        {dailyStreak > 0 && (
+        {/* Streak Section - Always visible */}
+        <View style={styles.streakSection}>
           <TouchableOpacity
-            style={styles.streakSection}
+            style={styles.streakContainer}
             onPress={() => setShowCalendar(true)}
             activeOpacity={0.7}
           >
-            <View style={styles.streakContainer}>
-              <Ionicons 
-                name="flame" 
-                size={24} 
-                color={isTodayCompleted ? UI_COLORS.DANGER : '#999'} 
-              />
-              <Text style={[
-                styles.streakText,
-                !isTodayCompleted && styles.streakTextGrayed
-              ]}>
-                {dailyStreak} Day Winning Streak
-              </Text>
-            </View>
+            <Ionicons 
+              name={(dailyStreak.isFrozen || (dailyStreak.count === 0 && dailyStreak.lastStreakCount > 0)) ? "close-outline" : "flame"} 
+              size={24} 
+              color={(dailyStreak.isFrozen || (dailyStreak.count === 0 && dailyStreak.lastStreakCount > 0)) ? '#999' : (isTodayCompleted ? UI_COLORS.DANGER : '#999')} 
+            />
+            <Text style={[
+              styles.streakText,
+              (dailyStreak.isFrozen || !isTodayCompleted || dailyStreak.count === 0) && styles.streakTextGrayed
+            ]}>
+              {(dailyStreak.isFrozen || (dailyStreak.count === 0 && dailyStreak.lastStreakCount > 0))
+                ? `${dailyStreak.lastStreakCount} Day Winning Streak`
+                : dailyStreak.count > 0 
+                  ? `${dailyStreak.count} Day Winning Streak`
+                  : 'No current streak'}
+            </Text>
           </TouchableOpacity>
-        )}
+        </View>
 
         {/* Available Exercises Section */}
         <View style={styles.section}>
@@ -406,15 +537,17 @@ const HomeScreen: React.FC = () => {
           <View style={styles.exercisesWrapper}>
             <View style={styles.exercisesContainer}>
               {EXERCISES.filter(exercise => exercise.id === 'squat' || exercise.id === 'pushup').map((exercise) => (
-                <View
+                <TouchableOpacity
                   key={exercise.id}
                   style={styles.exerciseCard}
+                  onPress={() => handleExercisePress(exercise.id)}
+                  activeOpacity={0.7}
                 >
                   {/* Exercise Name */}
                   <Text style={styles.exerciseName}>
                     {exercise.name}
                   </Text>
-                </View>
+                </TouchableOpacity>
               ))}
             </View>
           </View>
@@ -435,7 +568,67 @@ const HomeScreen: React.FC = () => {
       <StreakCelebrationModal
         visible={showCelebration}
         onClose={() => setShowCelebration(false)}
-        streakCount={dailyStreak}
+        streakCount={dailyStreak.count}
+      />
+
+      {/* Notification Dropdown */}
+      <NotificationDropdown
+        visible={showNotifications}
+        notifications={notifications}
+        onClose={() => setShowNotifications(false)}
+        onNotificationClick={(notification) => {
+          // Handle navigation based on notification type
+          switch (notification.type) {
+            // Achievement notifications -> Profile
+            case 'new_personal_record':
+            case 'new_streak_record':
+            case 'weekly_summary':
+              navigation.navigate('Profile');
+              break;
+
+            // Challenge win -> Friends (social challenges)
+            case 'social_challenge_win':
+            case 'challenge_completed':
+            case 'friend_challenge':
+            case 'opponent_progress':
+            case 'group_challenge_created':
+              navigation.navigate('Friends');
+              break;
+
+            // Workout complete -> Diary
+            case 'workout_complete':
+              navigation.navigate('Diary');
+              break;
+
+            // Streak warning -> Camera (start workout)
+            case 'streak_warning':
+            case 'daily_reminder':
+              navigation.navigate('Camera');
+              break;
+
+            // Daily challenge setup -> Daily Challenge screen
+            case 'daily_challenge_setup':
+              navigation.navigate('DailyChallenge');
+              break;
+
+            // Group added -> Friends
+            case 'group_added':
+            case 'friend_request_accepted':
+              navigation.navigate('Friends');
+              break;
+
+            // Default: based on data or Friends
+            default:
+              if (notification.data?.challenge_id) {
+                navigation.navigate('Friends');
+              } else if (notification.data?.group_id) {
+                navigation.navigate('Friends');
+              } else {
+                navigation.navigate('Friends');
+              }
+          }
+        }}
+        onDismiss={handleNotificationDismiss}
       />
     </GradientBackground>
   );
@@ -454,6 +647,10 @@ const styles = StyleSheet.create({
   welcomeSection: {
     marginBottom: 12,
     alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'center',
+    position: 'relative',
+    width: '100%',
   },
   welcomeText: {
     fontSize: 20,
@@ -462,6 +659,34 @@ const styles = StyleSheet.create({
     textShadowColor: UI_COLORS.PRIMARY + '30',
     textShadowOffset: { width: 0, height: 2 },
     textShadowRadius: 4,
+    lineHeight: 24, // Match icon height for alignment
+  },
+  notificationIcon: {
+    position: 'absolute',
+    right: 20,
+    top: '50%',
+    marginTop: -12, // Half of icon height (24/2) to center vertically
+    width: 40,
+    height: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  notificationBadge: {
+    position: 'absolute',
+    top: -2,
+    right: -2,
+    backgroundColor: UI_COLORS.DANGER,
+    borderRadius: 10,
+    minWidth: 20,
+    height: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 6,
+  },
+  notificationBadgeText: {
+    color: 'white',
+    fontSize: 12,
+    fontWeight: 'bold',
   },
   streakSection: {
     marginBottom: 16,
@@ -482,6 +707,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 6,
     elevation: 4,
+    alignSelf: 'center', // Prevent expanding to full width
   },
   streakText: {
     fontSize: 14,
@@ -778,6 +1004,7 @@ const styles = StyleSheet.create({
     borderRadius: 5,
     overflow: 'hidden',
     position: 'relative',
+    marginRight: 32, // Add right margin to leave room for chevron
   },
   progressBar: {
     height: '100%',

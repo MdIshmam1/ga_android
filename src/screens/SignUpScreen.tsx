@@ -85,27 +85,13 @@ const SignUpScreen: React.FC = () => {
       setLoading(false);
 
       if (result.success) {
-        if (result.requiresVerification) {
-          // Request verification code and navigate to code entry screen
-          const codeResult = await authService.requestEmailVerificationCode(email.trim());
-          if (codeResult.success) {
-            // Navigate to code entry screen (pass password so we can sign in after verification)
-            navigation.navigate('EnterCode', {
-              email: email.trim(),
-              type: 'email_verification',
-              password: password, // Pass password to sign in after verification
-            });
-          } else {
-            Alert.alert('Error', codeResult.error || 'Failed to send verification code');
-          }
-        } else {
-          // User is automatically signed in (email verification disabled)
-          console.log('[SignUpScreen] User signed in, navigating to MainTabs...');
-          // Small delay to ensure state is updated
-          setTimeout(() => {
-            navigation.navigate('MainTabs');
-          }, 300);
-        }
+        // Always navigate to EnterCode screen - never auto-navigate to MainTabs
+        // Verification code was already sent by AuthService.signUp()
+        navigation.navigate('EnterCode', {
+          email: email.trim(),
+          type: 'email_verification',
+          password: password, // Pass password to sign in after verification
+        });
       } else {
         Alert.alert('Sign Up Failed', result.error || 'Failed to create account');
       }

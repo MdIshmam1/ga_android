@@ -1,30 +1,25 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import Svg, { Circle, Line, G } from 'react-native-svg';
-import { Dimensions, StyleSheet, View } from 'react-native';
+import { Dimensions, StyleSheet, View, LayoutChangeEvent } from 'react-native';
 import { POSE_CONNECTIONS, PoseLandmarkType } from '../types/pose';
 import { UI_COLORS } from '../utils/constants';
 import type { PoseLandmarks, Landmark } from '../types/pose';
 
 // Skeleton color states
 const SKELETON_COLORS = {
-  // Waiting for proper stance - neutral grey
   NEUTRAL: '#808080',
   NEUTRAL_LOW_CONFIDENCE: '#505050',
-  
-  // Proper stance achieved - ready green
-  READY: '#00E676',  // Vibrant green
+  READY: '#00E676',
   READY_LOW_CONFIDENCE: '#00A54F',
-  
-  // Active exercise detection (future use)
-  ACTIVE: '#00E5FF',  // Cyan for active tracking
+  ACTIVE: '#00E5FF',
 };
 
 interface SVGPoseOverlayProps {
   landmarks: PoseLandmarks | null;
   width?: number;
   height?: number;
-  orientation?: number; // 0=portrait, 90=landscapeLeft, 180=upsideDown, 270=landscapeRight
-  isProperStance?: boolean; // New prop for stance-based coloring
+  orientation?: number;
+  isProperStance?: boolean;
 }
 
 const SVGPoseOverlay: React.FC<SVGPoseOverlayProps> = ({
@@ -34,18 +29,28 @@ const SVGPoseOverlay: React.FC<SVGPoseOverlayProps> = ({
   orientation = 0,
   isProperStance = false,
 }) => {
-  // Get current screen dimensions (they update with orientation)
-  const [dimensions, setDimensions] = useState(Dimensions.get('window'));
+  // Track actual layout dimensions
+  const [layoutDimensions, setLayoutDimensions] = useState<{ width: number; height: number } | null>(null);
+  
+  // Get current screen dimensions as fallback
+  const [screenDimensions, setScreenDimensions] = useState(Dimensions.get('window'));
   
   useEffect(() => {
     const subscription = Dimensions.addEventListener('change', ({ window }) => {
-      setDimensions(window);
+      setScreenDimensions(window);
     });
     return () => subscription?.remove();
   }, []);
 
-  const displayWidth = width ?? dimensions.width;
-  const displayHeight = height ?? dimensions.height;
+  // Handle layout changes to get exact view dimensions
+  const handleLayout = (event: LayoutChangeEvent) => {
+    const { width: layoutWidth, height: layoutHeight } = event.nativeEvent.layout;
+    setLayoutDimensions({ width: layoutWidth, height: layoutHeight });
+  };
+
+  // Priority: props > layout > screen
+  const displayWidth = width ?? layoutDimensions?.width ?? screenDimensions.width;
+  const displayHeight = height ?? layoutDimensions?.height ?? screenDimensions.height;
 
   // Determine skeleton colors based on stance
   const skeletonColor = isProperStance 
@@ -60,13 +65,12 @@ const SVGPoseOverlay: React.FC<SVGPoseOverlayProps> = ({
       return { landmarkCircles: [], connectionLines: [], svgWidth: displayWidth, svgHeight: displayHeight };
     }
 
-    // MediaPipe coordinates are normalized (0-1) relative to pixel buffer
-    // Simple direct mapping - let the preview layer handle orientation
     const points = landmarks.landmarks;
     const circles: React.ReactElement[] = [];
     const lines: React.ReactElement[] = [];
 
-    // Simple transformation: direct mapping to screen coordinates
+    // Coordinates are now pre-transformed in native code
+    // Simple direct mapping to screen coordinates
     const transformPoint = (x: number, y: number): { x: number; y: number } => {
       return {
         x: x * displayWidth,
@@ -74,9 +78,12 @@ const SVGPoseOverlay: React.FC<SVGPoseOverlayProps> = ({
       };
     };
     
-    // Debug: Log first landmark transformation occasionally
+    // Debug logging (reduced frequency)
     if (points.length > 0 && Math.random() < 0.01) {
-      console.log(`[SVGPoseOverlay] Orientation: ${orientation}°, Original: (${points[0].x.toFixed(3)}, ${points[0].y.toFixed(3)}), Transformed: (${transformPoint(points[0].x, points[0].y).x.toFixed(1)}, ${transformPoint(points[0].x, points[0].y).y.toFixed(1)}), Screen: ${displayWidth}x${displayHeight}, Stance: ${isProperStance ? 'READY' : 'WAITING'}`);
+      const viewInfo = landmarks.viewWidth && landmarks.viewHeight 
+        ? `, nativeView=${landmarks.viewWidth}x${landmarks.viewHeight}` 
+        : '';
+      console.log(`[SVGPoseOverlay] Display: ${displayWidth.toFixed(0)}x${displayHeight.toFixed(0)}${viewInfo}, Stance: ${isProperStance ? 'READY' : 'WAITING'}`);
     }
 
     // Create connection lines
@@ -92,7 +99,6 @@ const SVGPoseOverlay: React.FC<SVGPoseOverlayProps> = ({
 
       if (minVisibility < 0.3) return;
 
-      // Use stance-aware colors
       const strokeColor = minVisibility > 0.5
         ? skeletonColor
         : skeletonColorLowConfidence;
@@ -120,7 +126,6 @@ const SVGPoseOverlay: React.FC<SVGPoseOverlayProps> = ({
     points.forEach((point, index) => {
       if (!point || (point.visibility || 0) < 0.3) return;
 
-      // Use stance-aware colors
       const fillColor = (point.visibility || 0) > 0.5
         ? skeletonColor
         : skeletonColorLowConfidence;
@@ -150,7 +155,11 @@ const SVGPoseOverlay: React.FC<SVGPoseOverlayProps> = ({
   }
 
   return (
-    <View style={StyleSheet.absoluteFillObject} pointerEvents="none">
+    <View 
+      style={StyleSheet.absoluteFillObject} 
+      pointerEvents="none"
+      onLayout={handleLayout}
+    >
       <Svg 
         width={svgWidth} 
         height={svgHeight} 

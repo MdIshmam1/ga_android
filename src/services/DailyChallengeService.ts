@@ -1,4 +1,7 @@
 import { supabase } from './supabase';
+import { notificationService } from './NotificationService';
+import { achievementService } from './AchievementService';
+import { pushNotificationService } from './PushNotificationService';
 
 export interface DailyChallenge {
   squatReps: number | null;
@@ -370,10 +373,94 @@ class DailyChallengeService {
         return false;
       }
 
+      // Cancel streak warning notification (challenge is completed)
+      await pushNotificationService.cancelStreakWarning();
+
+      // Check for streak record achievement
+      await this.checkStreakRecord();
+
       return true;
     } catch (error) {
       console.error('[DailyChallengeService] Error marking daily challenge completed:', error);
       return false;
+    }
+  }
+
+  /**
+   * Check if the current streak beats the longest streak record
+   */
+  private async checkStreakRecord(): Promise<void> {
+    if (!this.currentUserId) return;
+
+    try {
+      // Get current streak
+      const { supabaseWorkoutService } = await import('./SupabaseWorkoutService');
+      await supabaseWorkoutService.initialize();
+      const streakData = await supabaseWorkoutService.getDailyStreak();
+      const currentStreak = streakData.count;
+
+      if (currentStreak <= 0) return;
+
+      // Get longest streak from user_streaks table
+      const { data: userStreak } = await supabase
+        .from('user_streaks')
+        .select('longest_streak')
+        .eq('user_id', this.currentUserId)
+        .maybeSingle();
+
+      const previousLongest = userStreak?.longest_streak || 0;
+
+      // Check if current streak beats the record
+      if (currentStreak > previousLongest) {
+        // Update longest streak in database
+        if (userStreak) {
+          await supabase
+            .from('user_streaks')
+            .update({ 
+              current_streak: currentStreak,
+              longest_streak: currentStreak,
+              last_completed_date: new Date().toISOString().split('T')[0]
+            })
+            .eq('user_id', this.currentUserId);
+        } else {
+          await supabase
+            .from('user_streaks')
+            .insert({
+              user_id: this.currentUserId,
+              current_streak: currentStreak,
+              longest_streak: currentStreak,
+              last_completed_date: new Date().toISOString().split('T')[0]
+            });
+        }
+
+        // Record achievement
+        await achievementService.initialize(this.currentUserId);
+        await achievementService.detectStreakRecord(currentStreak);
+
+        console.log(`[DailyChallengeService] 🎯 New streak record: ${currentStreak} days!`);
+      } else {
+        // Just update current streak
+        if (userStreak) {
+          await supabase
+            .from('user_streaks')
+            .update({ 
+              current_streak: currentStreak,
+              last_completed_date: new Date().toISOString().split('T')[0]
+            })
+            .eq('user_id', this.currentUserId);
+        } else {
+          await supabase
+            .from('user_streaks')
+            .insert({
+              user_id: this.currentUserId,
+              current_streak: currentStreak,
+              longest_streak: currentStreak,
+              last_completed_date: new Date().toISOString().split('T')[0]
+            });
+        }
+      }
+    } catch (error) {
+      console.error('[DailyChallengeService] Error checking streak record:', error);
     }
   }
 

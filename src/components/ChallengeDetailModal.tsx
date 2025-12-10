@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Dimensions,
+  Alert,
 } from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { UI_COLORS } from '../utils/constants';
@@ -113,29 +114,28 @@ const ChallengeDetailModal: React.FC<ChallengeDetailModalProps> = ({
     }
   };
 
+
+  const formatDateTime = (dateString: string | null) => {
+    if (!dateString) return 'Not set';
+    const date = new Date(dateString);
+    return date.toLocaleString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  };
+
   const formatDeadline = (deadline: string | null) => {
     if (!deadline) return 'No deadline';
-    
-    const deadlineDate = new Date(deadline);
-    const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const tomorrow = new Date(today);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    
-    // Check if deadline is today (before midnight)
-    if (deadlineDate >= today && deadlineDate < tomorrow) {
-      return 'This challenge ends at midnight';
-    }
-    
-    return `Ends: ${deadlineDate.toLocaleDateString()}`;
+    return formatDateTime(deadline);
   };
 
   const getProgressPercent = (reps: number, target: number | null) => {
     if (!target || target === 0) return 0;
     return Math.min((reps / target) * 100, 100);
   };
-
-  console.log('[ChallengeDetailModal] Rendering modal', { visible, challengeId, challenge: !!challenge });
 
   // Don't render modal if not visible
   if (!visible) {
@@ -211,11 +211,28 @@ const ChallengeDetailModal: React.FC<ChallengeDetailModalProps> = ({
                   </View>
                 )}
 
-                <View style={styles.deadlineContainer}>
-                  <Ionicons name="time-outline" size={16} color="#666" />
-                  <Text style={styles.deadlineText}>
-                    This challenge ends at midnight
-                  </Text>
+                {/* Challenge Date/Time Info */}
+                <View style={styles.dateTimeInfoContainer}>
+                  {challenge.start_date && (
+                    <View style={styles.dateTimeRow}>
+                      <Ionicons name="play-circle-outline" size={16} color={UI_COLORS.PRIMARY} />
+                      <Text style={styles.dateTimeLabel}>Starts: </Text>
+                      <Text style={styles.dateTimeText}>{formatDateTime(challenge.start_date)}</Text>
+                    </View>
+                  )}
+                  {challenge.deadline && (
+                    <View style={styles.dateTimeRow}>
+                      <Ionicons name="stop-circle-outline" size={16} color={UI_COLORS.DANGER} />
+                      <Text style={styles.dateTimeLabel}>Ends: </Text>
+                      <Text style={styles.dateTimeText}>{formatDeadline(challenge.deadline)}</Text>
+                    </View>
+                  )}
+                  {challenge.is_recurring && (
+                    <View style={styles.recurringBadge}>
+                      <Ionicons name="repeat-outline" size={16} color={UI_COLORS.PRIMARY} />
+                      <Text style={styles.recurringText}>Recurring Challenge</Text>
+                    </View>
+                  )}
                 </View>
               </View>
 
@@ -372,6 +389,36 @@ const ChallengeDetailModal: React.FC<ChallengeDetailModalProps> = ({
                   </Text>
                 </View>
               )}
+
+              {/* Resignation Status Messages */}
+              {challenge?.status === 'resigned' && (
+                <View style={styles.resignationStatusCard}>
+                  <Ionicons 
+                    name="flag" 
+                    size={24} 
+                    color={challenge.resigned_by === user?.id ? UI_COLORS.DANGER : UI_COLORS.WARNING} 
+                  />
+                  <View style={styles.resignationStatusText}>
+                    {challenge.resigned_by === user?.id ? (
+                      <Text style={styles.resignationStatusTitle}>You Resigned</Text>
+                    ) : challenge.mode === 'vs' ? (
+                      <>
+                        <Text style={styles.resignationStatusTitle}>Opponent Resigned - You Win!</Text>
+                        <Text style={styles.resignationStatusSubtitle}>
+                          {otherUserProgress?.username || 'Your opponent'} resigned from this challenge.
+                        </Text>
+                      </>
+                    ) : (
+                      <>
+                        <Text style={styles.resignationStatusTitle}>Challenge Resigned</Text>
+                        <Text style={styles.resignationStatusSubtitle}>
+                          A participant resigned from this challenge.
+                        </Text>
+                      </>
+                    )}
+                  </View>
+                </View>
+              )}
             </View>
           )}
         </View>
@@ -501,18 +548,45 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: UI_COLORS.PRIMARY,
   },
-  deadlineContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  dateTimeInfoContainer: {
     marginTop: 12,
     paddingTop: 12,
     borderTopWidth: 1,
     borderTopColor: '#E0E0E0',
+    gap: 8,
   },
-  deadlineText: {
-    fontSize: 14,
-    color: '#666',
-    marginLeft: 8,
+  dateTimeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    padding: 8,
+    backgroundColor: UI_COLORS.LIGHT,
+    borderRadius: 8,
+  },
+  dateTimeLabel: {
+    fontSize: 12,
+    color: UI_COLORS.DARK,
+    opacity: 0.7,
+    fontWeight: '500',
+  },
+  dateTimeText: {
+    fontSize: 12,
+    color: UI_COLORS.DARK,
+    fontWeight: '600',
+  },
+  recurringBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    padding: 8,
+    backgroundColor: UI_COLORS.PRIMARY + '20',
+    borderRadius: 8,
+    alignSelf: 'flex-start',
+  },
+  recurringText: {
+    fontSize: 12,
+    color: UI_COLORS.PRIMARY,
+    fontWeight: '600',
   },
   participantsSection: {
     marginBottom: 20,
@@ -605,6 +679,30 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: UI_COLORS.DARK,
     marginLeft: 8,
+  },
+  resignationStatusCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: UI_COLORS.WARNING + '15',
+    borderRadius: 12,
+    padding: 16,
+    marginTop: 20,
+    borderWidth: 2,
+    borderColor: UI_COLORS.WARNING + '40',
+  },
+  resignationStatusText: {
+    flex: 1,
+    marginLeft: 12,
+  },
+  resignationStatusTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: UI_COLORS.DARK,
+    marginBottom: 4,
+  },
+  resignationStatusSubtitle: {
+    fontSize: 14,
+    color: '#666',
   },
 });
 

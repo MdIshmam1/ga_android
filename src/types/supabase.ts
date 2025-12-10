@@ -80,8 +80,20 @@ export interface Challenge {
   mode: 'coop' | 'vs';
   target_reps: number | null;
   deadline: string | null;
-  status: 'pending' | 'active' | 'completed' | 'expired';
+  start_date: string | null;
+  is_recurring: boolean;
+  status: 'pending' | 'active' | 'completed' | 'expired' | 'resigned';
   winner_id: string | null;
+  resigned_by: string | null;
+  resigned_at: string | null;
+  end_reason: 'completed' | 'expired' | 'resigned' | 'cancelled' | null;
+  created_at: string;
+}
+
+export interface ChallengeExercise {
+  id: string;
+  challenge_id: string;
+  exercise_id: string;
   created_at: string;
 }
 
@@ -90,6 +102,9 @@ export interface ChallengeParticipant {
   challenge_id: string;
   user_id: string;
   status: 'pending' | 'accepted' | 'declined';
+  resigned: boolean;
+  resigned_at: string | null;
+  final_result: 'win' | 'loss' | 'draw' | 'resigned' | 'forfeit' | null;
   joined_at: string;
 }
 
@@ -109,6 +124,124 @@ export interface ChallengeProgress {
   user_id: string;
   reps_completed: number;
   status: 'in_progress' | 'completed' | 'failed';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChallengeHistory {
+  id: string;
+  challenge_id: string;
+  user_id: string;
+  exercise_id: string | null;
+  challenge_mode: 'coop' | 'vs';
+  target_reps: number | null;
+  final_reps_completed: number;
+  result: 'win' | 'loss' | 'draw' | 'resigned' | 'forfeit';
+  opponent_user_id: string | null;
+  opponent_final_reps: number | null;
+  challenge_start_date: string | null;
+  challenge_end_date: string | null;
+  end_reason: 'completed' | 'expired' | 'resigned' | 'cancelled' | null;
+  created_at: string;
+}
+
+export interface UserChallengeStats {
+  id: string;
+  user_id: string;
+  total_challenges: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  resignations: number;
+  vs_mode_wins: number;
+  vs_mode_losses: number;
+  coop_mode_wins: number;
+  coop_mode_losses: number;
+  total_reps_completed: number;
+  updated_at: string;
+}
+
+export interface Notification {
+  id: string;
+  user_id: string;
+  type: 
+    | 'daily_challenge_setup' 
+    | 'friend_challenge' 
+    | 'group_added' 
+    | 'friend_request_accepted' 
+    | 'challenge_completed' 
+    | 'opponent_progress' 
+    | 'group_challenge_created' 
+    | 'challenge_deadline' 
+    | 'daily_reminder'
+    // New achievement types
+    | 'new_personal_record'
+    | 'new_streak_record'
+    | 'social_challenge_win'
+    | 'workout_complete'
+    | 'weekly_summary'
+    | 'streak_warning';
+  title: string;
+  message: string;
+  data: {
+    challenge_id?: string;
+    friend_id?: string;
+    group_id?: string;
+    exercise_id?: string;
+    exercise_name?: string;
+    previous_value?: number;
+    new_value?: number;
+    achievement_type?: string;
+    [key: string]: any;
+  } | null;
+  read: boolean;
+  dismissed: boolean;
+  created_at: string;
+}
+
+export interface NotificationPreferences {
+  id: string;
+  user_id: string;
+  challenges_enabled: boolean;
+  reminders_enabled: boolean;
+  achievements_enabled: boolean;
+  workout_complete_enabled: boolean;
+  weekly_summary_enabled: boolean;
+  friend_activity_enabled: boolean;
+  morning_reminder_enabled: boolean;
+  morning_reminder_time: string; // TIME format 'HH:MM:SS'
+  evening_reminder_enabled: boolean;
+  evening_reminder_time: string; // TIME format 'HH:MM:SS'
+  push_enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UserAchievement {
+  id: string;
+  user_id: string;
+  exercise_id: string | null;
+  achievement_type: 'single_set_max' | 'daily_max' | 'longest_streak' | 'challenge_win';
+  previous_value: number | null;
+  new_value: number;
+  context: {
+    exercise_name?: string;
+    challenge_id?: string;
+    opponent_id?: string;
+    opponent_name?: string;
+    [key: string]: any;
+  } | null;
+  achieved_at: string;
+}
+
+export interface DeviceToken {
+  id: string;
+  user_id: string;
+  token: string;
+  platform: 'ios' | 'android';
+  device_id: string | null;
+  status: 'active' | 'expired' | 'revoked';
+  last_used_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -167,15 +300,50 @@ export interface Database {
         Insert: Omit<Challenge, 'id' | 'created_at'> & { id?: string };
         Update: Partial<Omit<Challenge, 'id' | 'created_at'>>;
       };
+      challenge_exercises: {
+        Row: ChallengeExercise;
+        Insert: Omit<ChallengeExercise, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<ChallengeExercise, 'id' | 'created_at'>>;
+      };
       challenge_participants: {
         Row: ChallengeParticipant;
         Insert: Omit<ChallengeParticipant, 'id' | 'joined_at'> & { id?: string };
         Update: Partial<Omit<ChallengeParticipant, 'id' | 'joined_at'>>;
       };
+      challenge_history: {
+        Row: ChallengeHistory;
+        Insert: Omit<ChallengeHistory, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<ChallengeHistory, 'id' | 'created_at'>>;
+      };
+      user_challenge_stats: {
+        Row: UserChallengeStats;
+        Insert: Omit<UserChallengeStats, 'id' | 'updated_at'> & { id?: string };
+        Update: Partial<Omit<UserChallengeStats, 'id' | 'updated_at'>>;
+      };
       user_exercise_stats: {
         Row: UserExerciseStats;
         Insert: Omit<UserExerciseStats, 'id' | 'updated_at'> & { id?: string };
         Update: Partial<Omit<UserExerciseStats, 'id' | 'updated_at'>>;
+      };
+      notifications: {
+        Row: Notification;
+        Insert: Omit<Notification, 'id' | 'created_at'> & { id?: string };
+        Update: Partial<Omit<Notification, 'id' | 'created_at'>>;
+      };
+      notification_preferences: {
+        Row: NotificationPreferences;
+        Insert: Omit<NotificationPreferences, 'id' | 'created_at' | 'updated_at'> & { id?: string };
+        Update: Partial<Omit<NotificationPreferences, 'id' | 'created_at' | 'updated_at'>>;
+      };
+      user_achievements: {
+        Row: UserAchievement;
+        Insert: Omit<UserAchievement, 'id' | 'achieved_at'> & { id?: string };
+        Update: Partial<Omit<UserAchievement, 'id' | 'achieved_at'>>;
+      };
+      device_tokens: {
+        Row: DeviceToken;
+        Insert: Omit<DeviceToken, 'id' | 'created_at' | 'updated_at'> & { id?: string };
+        Update: Partial<Omit<DeviceToken, 'id' | 'created_at' | 'updated_at'>>;
       };
     };
   };

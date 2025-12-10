@@ -147,6 +147,11 @@ const StreakCalendarModal: React.FC<StreakCalendarModalProps> = ({
 
             const completed = isDateCompleted(day);
             const today = isToday(day);
+            const dayDate = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), day);
+            dayDate.setHours(0, 0, 0, 0);
+            const todayDate = new Date();
+            todayDate.setHours(0, 0, 0, 0);
+            const isPastDay = dayDate < todayDate;
 
             return (
               <View
@@ -158,6 +163,8 @@ const StreakCalendarModal: React.FC<StreakCalendarModalProps> = ({
               >
                 {completed ? (
                   <Ionicons name="flame" size={24} color={UI_COLORS.DANGER} />
+                ) : isPastDay ? (
+                  <Ionicons name="close-outline" size={22} color="#999" />
                 ) : (
                   <Text style={[styles.dayText, today && styles.todayText]}>
                     {day}
@@ -206,7 +213,7 @@ const StreakCalendarModal: React.FC<StreakCalendarModalProps> = ({
           <View style={styles.legend}>
             <View style={styles.legendItem}>
               <Ionicons name="flame" size={20} color={UI_COLORS.DANGER} />
-              <Text style={styles.legendText}>Challenge Completed</Text>
+              <Text style={styles.legendText}>Daily Challenge Completed</Text>
             </View>
           </View>
         </View>
