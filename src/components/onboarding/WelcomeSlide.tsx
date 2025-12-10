@@ -31,7 +31,7 @@ const WelcomeSlide: React.FC = () => {
         <View style={[styles.decorCircle, styles.decorCircle3]} />
       </View>
       <View style={styles.content}>
-        <Text style={styles.title}>Welcome to{'\n'}WorkoutTracker</Text>
+        <Text style={styles.title}>Welcome to{'\n'}Workout Tracker</Text>
         <Text style={styles.subtitle}>
           15 minutes a day can change your life.{'\n\n'}Set a daily challenge that you will commit to, and then stick to it. You might just become unrecognizable.
         </Text>

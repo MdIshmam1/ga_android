@@ -12,15 +12,18 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 // Using MMKV instead of AsyncStorage since it's already installed
 import { createMMKV } from 'react-native-mmkv';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute, RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../../App';
+
+type OnboardingRouteProp = RouteProp<RootStackParamList, 'Onboarding'>;
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { UI_COLORS } from '../utils/constants';
 import { tutorialService } from '../services/TutorialService';
 import WelcomeSlide from '../components/onboarding/WelcomeSlide';
 import HowItWorksSlide from '../components/onboarding/HowItWorksSlide';
 import PhonePlacementSlide from '../components/onboarding/PhonePlacementSlide';
+import OrientationLockSlide from '../components/onboarding/OrientationLockSlide';
 import CameraPermissionSlide from '../components/onboarding/CameraPermissionSlide';
 import ReadySlide from '../components/onboarding/ReadySlide';
 
@@ -76,19 +79,37 @@ const slides: SlideData[] = [
     component: PhonePlacementSlide,
     props: { exerciseType: 'squats' }
   },
+  { id: 'orientation-lock', component: OrientationLockSlide },
   { id: 'camera-permission', component: CameraPermissionSlide },
   { id: 'ready', component: ReadySlide },
 ];
 
 const OnboardingScreen: React.FC = () => {
   const navigation = useNavigation<OnboardingNavigationProp>();
-  const [currentIndex, setCurrentIndex] = useState(0);
+  const route = useRoute<OnboardingRouteProp>();
+  const initialSlideIndex = route.params?.initialSlideIndex ?? 0;
+  const [currentIndex, setCurrentIndex] = useState(initialSlideIndex);
   const flatListRef = useRef<FlatList>(null);
-  const scrollX = useRef(new Animated.Value(0)).current;
+  const scrollX = useRef(new Animated.Value(initialSlideIndex * width)).current;
+
+  // Scroll to initial slide if specified (for returning from tutorial)
+  useEffect(() => {
+    if (initialSlideIndex > 0) {
+      // Small delay to ensure FlatList is ready
+      const timer = setTimeout(() => {
+        flatListRef.current?.scrollToIndex({
+          index: initialSlideIndex,
+          animated: false,
+        });
+      }, 100);
+      return () => clearTimeout(timer);
+    }
+  }, [initialSlideIndex]);
 
   // Check if tutorial is in progress on mount - if so, navigate directly to FirstWorkoutTutorial
   useEffect(() => {
-    if (tutorialService.isTutorialInProgress()) {
+    // Only auto-navigate if we're not returning from tutorial (initialSlideIndex would be > 0)
+    if (initialSlideIndex === 0 && tutorialService.isTutorialInProgress()) {
       const timer = setTimeout(() => {
         completeOnboarding();
       }, 500);

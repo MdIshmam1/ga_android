@@ -355,7 +355,7 @@ const CameraScreen: React.FC<CameraScreenProps> = ({
     if (tutorialMode) {
       Alert.alert(
         'Complete Onboarding',
-        "You're almost done! Just 5 squats away from completing onboarding. Continue?",
+        "You're almost done! Just 5 reps away from completing onboarding. Continue?",
         [
           {
             text: 'Finish Later',
@@ -363,8 +363,9 @@ const CameraScreen: React.FC<CameraScreenProps> = ({
             onPress: () => {
               // Save tutorial progress
               tutorialService.saveProgress('first_workout');
-              // Navigate back to Onboarding screen (which will show ReadySlide)
-              navigation.navigate('Onboarding' as never);
+              // Navigate back to Onboarding screen at the ReadySlide (index 6)
+              // Slides: 0-welcome, 1-how-it-works, 2-pushups, 3-squats, 4-orientation, 5-camera, 6-ready
+              navigation.navigate('Onboarding', { initialSlideIndex: 6 });
             },
           },
           {

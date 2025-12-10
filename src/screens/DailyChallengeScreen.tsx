@@ -251,6 +251,46 @@ const DailyChallengeScreen: React.FC = () => {
               )}
             </View>
 
+            {/* Streak Importance Section */}
+            <View style={styles.streakSection}>
+              <View style={styles.streakHeader}>
+                <Ionicons name="flame" size={28} color="#FF6B35" />
+                <Text style={styles.streakTitle}>Build Your Winning Streak</Text>
+              </View>
+              
+              <Text style={styles.streakDescription}>
+                Your daily streak is the heart of this app. Every day you complete your daily challenge, 
+                your streak grows. Miss a day, and it resets to zero.
+              </Text>
+              
+              <View style={styles.streakTips}>
+                <View style={styles.streakTip}>
+                  <Ionicons name="checkmark-circle" size={20} color={UI_COLORS.SUCCESS} />
+                  <Text style={styles.streakTipText}>
+                    <Text style={styles.bold}>Start small</Text> — Set a goal you can hit even on your worst day
+                  </Text>
+                </View>
+                <View style={styles.streakTip}>
+                  <Ionicons name="trending-up" size={20} color={UI_COLORS.PRIMARY} />
+                  <Text style={styles.streakTipText}>
+                    <Text style={styles.bold}>Increase later</Text> — Once it's a habit, raise your targets
+                  </Text>
+                </View>
+                <View style={styles.streakTip}>
+                  <Ionicons name="ban" size={20} color="#FF4444" />
+                  <Text style={styles.streakTipText}>
+                    <Text style={styles.bold}>No excuses</Text> — Hit this goal every single day, no matter what
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.streakMotivation}>
+                <Text style={styles.streakMotivationText}>
+                  "The chain method works. Don't break the chain."
+                </Text>
+              </View>
+            </View>
+
             {/* Save Button */}
             <TouchableOpacity
               style={[
@@ -402,6 +442,68 @@ const styles = StyleSheet.create({
     borderBottomWidth: 2,
     borderBottomColor: UI_COLORS.PRIMARY,
     paddingVertical: 8,
+  },
+  streakSection: {
+    backgroundColor: 'white',
+    borderRadius: 12,
+    padding: 20,
+    marginTop: 8,
+    marginBottom: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+    borderLeftWidth: 4,
+    borderLeftColor: '#FF6B35',
+  },
+  streakHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginBottom: 12,
+  },
+  streakTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: UI_COLORS.DARK,
+  },
+  streakDescription: {
+    fontSize: 15,
+    color: UI_COLORS.DARK,
+    lineHeight: 22,
+    marginBottom: 16,
+  },
+  streakTips: {
+    gap: 12,
+    marginBottom: 16,
+  },
+  streakTip: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  streakTipText: {
+    flex: 1,
+    fontSize: 14,
+    color: UI_COLORS.DARK,
+    lineHeight: 20,
+  },
+  bold: {
+    fontWeight: '700',
+  },
+  streakMotivation: {
+    backgroundColor: '#FFF8F5',
+    borderRadius: 8,
+    padding: 12,
+    borderLeftWidth: 3,
+    borderLeftColor: '#FF6B35',
+  },
+  streakMotivationText: {
+    fontSize: 14,
+    fontStyle: 'italic',
+    color: '#666',
+    textAlign: 'center',
   },
   saveButton: {
     backgroundColor: UI_COLORS.PRIMARY,

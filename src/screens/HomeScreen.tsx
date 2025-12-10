@@ -20,7 +20,6 @@ import { dailyChallengeService } from '../services/DailyChallengeService';
 import GradientBackground from '../components/GradientBackground';
 import SwipeableScreen from '../components/SwipeableScreen';
 import { useAuth } from '../contexts/AuthContext';
-import { useFocusEffect } from '@react-navigation/native';
 import StreakCalendarModal from '../components/StreakCalendarModal';
 import StreakCelebrationModal from '../components/StreakCelebrationModal';
 import { socialService } from '../services/SocialService';
@@ -247,32 +246,43 @@ const HomeScreen: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // Only run on mount
 
-  // Reload when screen comes into focus to check for daily challenge updates
-  useFocusEffect(
-    useCallback(() => {
-      let isMounted = true;
+  // Reload when screen comes into focus to check for:
+  // 1. Daily challenge changes (new/modified challenges)
+  // 2. Exercise activity (progress bars update)
+  // 3. Notifications
+  // 4. Streak achievement (daily goal completed)
+  // 5. Streak counter updates
+  // Using navigation.addListener for more reliable focus detection in nested navigators
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('focus', () => {
+      console.log('[HomeScreen] Focus event received - refreshing all data');
       
       const refresh = async () => {
-        // Refresh user data to pick up any profile changes (like username updates)
-        await refreshUser();
-        if (!isMounted) return;
-        
-      // Check for completion first, then load profile data
-      // This ensures we detect the completion change before updating the state
-        await checkForCompletion();
-        if (!isMounted) return;
-        
-        await loadProfileData();
-        await loadNotifications();
+        try {
+          // Refresh user data to pick up any profile changes (like username updates)
+          await refreshUser();
+          
+          // Check for completion first, then load profile data
+          // This ensures we detect the completion change before updating the state
+          await checkForCompletion();
+          
+          // Load all profile data (daily challenges, streak, progress bars)
+          await loadProfileData();
+          
+          // Load notifications
+          await loadNotifications();
+          
+          console.log('[HomeScreen] Focus refresh completed');
+        } catch (error) {
+          console.error('[HomeScreen] Error during focus refresh:', error);
+        }
       };
       
       refresh();
-      
-      return () => {
-        isMounted = false;
-      };
-    }, [refreshUser, checkForCompletion, loadProfileData, loadNotifications, isAuthenticated])
-  );
+    });
+
+    return unsubscribe;
+  }, [navigation, refreshUser, checkForCompletion, loadProfileData, loadNotifications]);
 
   const handleExercisePress = (exerciseId: string) => {
     if (exerciseId === 'squat') {
@@ -422,17 +432,11 @@ const HomeScreen: React.FC = () => {
                     <View style={styles.dailyGoalsTitleContainer}>
                       <Ionicons name="trophy" size={22} color={UI_COLORS.GOLD} style={styles.trophyIcon} />
                       <Text style={styles.dailyGoalsTitle}>DAILY GOALS</Text>
-                      {allCompleted && (
-                        <View style={styles.achievementBadge}>
-                          <Text style={styles.achievementEmoji}>🏆</Text>
-                        </View>
-                      )}
                     </View>
                     <View style={styles.progressPercentageContainer}>
                       <Text style={[styles.progressPercentage, { color: getProgressColor(overallProgressPercent) }]}>
                         {Math.round(overallProgressPercent)}%
                       </Text>
-                      {allCompleted && <Text style={styles.completionEmoji}>🎉</Text>}
                     </View>
                   </View>
                   <View style={styles.progressBarContainer}>
@@ -873,16 +877,6 @@ const styles = StyleSheet.create({
   dailyGoalsCheckmark: {
     marginLeft: 8,
   },
-  achievementBadge: {
-    backgroundColor: UI_COLORS.GOLD + '20',
-    borderRadius: 12,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    marginLeft: 8,
-  },
-  achievementEmoji: {
-    fontSize: 16,
-  },
   dailyGoalsCard: {
     backgroundColor: 'white',
     borderRadius: 12,
@@ -941,9 +935,6 @@ const styles = StyleSheet.create({
   progressPercentage: {
     fontSize: 18,
     fontWeight: '700',
-  },
-  completionEmoji: {
-    fontSize: 16,
   },
   dailyGoalsExpandedContent: {
     marginTop: 16,

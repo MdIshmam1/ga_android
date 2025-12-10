@@ -10,11 +10,11 @@
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
 		709C5F0422CEBE6DFE01643D /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
-		DD04F0D82ECD827000BFFCEE /* WorkoutTracker/RNCameraViewManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0D72ECD827000BFFCEE /* WorkoutTracker/RNCameraViewManager.swift */; };
-		DD04F0DA2ECD82A100BFFCEE /* WorkoutTracker/RNCameraViewManager.m in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0D92ECD82A100BFFCEE /* WorkoutTracker/RNCameraViewManager.m */; };
-		DD04F0DD2ECD835E00BFFCEE /* WorkoutTracker/RNCameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0DC2ECD835E00BFFCEE /* WorkoutTracker/RNCameraView.swift */; };
-		DD04F0DE2ECD845E00BFFCEE /* WorkoutTracker/RNMediaPipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0DF2ECD845E00BFFCEE /* WorkoutTracker/RNMediaPipe.swift */; };
-		DD04F0E02ECD845F00BFFCEE /* WorkoutTracker/RNMediaPipe.m in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0E12ECD845F00BFFCEE /* WorkoutTracker/RNMediaPipe.m */; };
+		DD04F0D82ECD827000BFFCEE /* RNCameraViewManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0D72ECD827000BFFCEE /* RNCameraViewManager.swift */; };
+		DD04F0DA2ECD82A100BFFCEE /* RNCameraViewManager.m in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0D92ECD82A100BFFCEE /* RNCameraViewManager.m */; };
+		DD04F0DD2ECD835E00BFFCEE /* RNCameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0DC2ECD835E00BFFCEE /* RNCameraView.swift */; };
+		DD04F0DE2ECD845E00BFFCEE /* RNMediaPipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0DF2ECD845E00BFFCEE /* RNMediaPipe.swift */; };
+		DD04F0E02ECD845F00BFFCEE /* RNMediaPipe.m in Sources */ = {isa = PBXBuildFile; fileRef = DD04F0E12ECD845F00BFFCEE /* RNMediaPipe.m */; };
 		DD2777932ECFD0ED0043C730 /* pose_landmarker_full.task in Resources */ = {isa = PBXBuildFile; fileRef = DD2777922ECFD0ED0043C730 /* pose_landmarker_full.task */; };
 		DD2777952ECFD0FF0043C730 /* pose_landmarker_lite.task in Resources */ = {isa = PBXBuildFile; fileRef = DD2777942ECFD0FF0043C730 /* pose_landmarker_lite.task */; };
 		DD2777972ECFE47D0043C730 /* AppDelegate.mm in Sources */ = {isa = PBXBuildFile; fileRef = DD2777962ECFE4780043C730 /* AppDelegate.mm */; };
@@ -32,12 +32,12 @@
 		2C4FF112F37942CC1B8A48FE /* libPods-WorkoutTracker.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-WorkoutTracker.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = WorkoutTracker/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		AC03832FED5E22467A1C4094 /* Pods-WorkoutTracker.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-WorkoutTracker.debug.xcconfig"; path = "Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker.debug.xcconfig"; sourceTree = "<group>"; };
-		DD04F0D72ECD827000BFFCEE /* WorkoutTracker/RNCameraViewManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutTracker/RNCameraViewManager.swift; sourceTree = "<group>"; };
-		DD04F0D92ECD82A100BFFCEE /* WorkoutTracker/RNCameraViewManager.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WorkoutTracker/RNCameraViewManager.m; sourceTree = "<group>"; };
-		DD04F0DB2ECD82A600BFFCEE /* WorkoutTracker/WorkoutTracker-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "WorkoutTracker/WorkoutTracker-Bridging-Header.h"; sourceTree = "<group>"; };
-		DD04F0DC2ECD835E00BFFCEE /* WorkoutTracker/RNCameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutTracker/RNCameraView.swift; sourceTree = "<group>"; };
-		DD04F0DF2ECD845E00BFFCEE /* WorkoutTracker/RNMediaPipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutTracker/RNMediaPipe.swift; sourceTree = "<group>"; };
-		DD04F0E12ECD845F00BFFCEE /* WorkoutTracker/RNMediaPipe.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WorkoutTracker/RNMediaPipe.m; sourceTree = "<group>"; };
+		DD04F0D72ECD827000BFFCEE /* RNCameraViewManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutTracker/RNCameraViewManager.swift; sourceTree = "<group>"; };
+		DD04F0D92ECD82A100BFFCEE /* RNCameraViewManager.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WorkoutTracker/RNCameraViewManager.m; sourceTree = "<group>"; };
+		DD04F0DB2ECD82A600BFFCEE /* WorkoutTracker-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "WorkoutTracker/WorkoutTracker-Bridging-Header.h"; sourceTree = "<group>"; };
+		DD04F0DC2ECD835E00BFFCEE /* RNCameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutTracker/RNCameraView.swift; sourceTree = "<group>"; };
+		DD04F0DF2ECD845E00BFFCEE /* RNMediaPipe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutTracker/RNMediaPipe.swift; sourceTree = "<group>"; };
+		DD04F0E12ECD845F00BFFCEE /* RNMediaPipe.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = WorkoutTracker/RNMediaPipe.m; sourceTree = "<group>"; };
 		DD0C9D012EE65F1800A62DC8 /* WorkoutTracker.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; name = WorkoutTracker.entitlements; path = WorkoutTracker/WorkoutTracker.entitlements; sourceTree = "<group>"; };
 		DD2777922ECFD0ED0043C730 /* pose_landmarker_full.task */ = {isa = PBXFileReference; lastKnownFileType = file; path = pose_landmarker_full.task; sourceTree = "<group>"; };
 		DD2777942ECFD0FF0043C730 /* pose_landmarker_lite.task */ = {isa = PBXFileReference; lastKnownFileType = file; path = pose_landmarker_lite.task; sourceTree = "<group>"; };
@@ -71,12 +71,12 @@
 				13B07FB61A68108700A75B9A /* Info.plist */,
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
 				13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */,
-				DD04F0D72ECD827000BFFCEE /* WorkoutTracker/RNCameraViewManager.swift */,
-				DD04F0D92ECD82A100BFFCEE /* WorkoutTracker/RNCameraViewManager.m */,
-				DD04F0DC2ECD835E00BFFCEE /* WorkoutTracker/RNCameraView.swift */,
-				DD04F0DF2ECD845E00BFFCEE /* WorkoutTracker/RNMediaPipe.swift */,
-				DD04F0E12ECD845F00BFFCEE /* WorkoutTracker/RNMediaPipe.m */,
-				DD04F0DB2ECD82A600BFFCEE /* WorkoutTracker/WorkoutTracker-Bridging-Header.h */,
+				DD04F0D72ECD827000BFFCEE /* RNCameraViewManager.swift */,
+				DD04F0D92ECD82A100BFFCEE /* RNCameraViewManager.m */,
+				DD04F0DC2ECD835E00BFFCEE /* RNCameraView.swift */,
+				DD04F0DF2ECD845E00BFFCEE /* RNMediaPipe.swift */,
+				DD04F0E12ECD845F00BFFCEE /* RNMediaPipe.m */,
+				DD04F0DB2ECD82A600BFFCEE /* WorkoutTracker-Bridging-Header.h */,
 				DD7354ED2EE8CE2B00D82CB0 /* victory.mp3 */,
 			);
 			name = WorkoutTracker;
@@ -236,13 +236,9 @@
 			inputFileListPaths = (
 				"${PODS_ROOT}/Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker-frameworks-${CONFIGURATION}-input-files.xcfilelist",
 			);
-			inputPaths = (
-			);
 			name = "[CP] Embed Pods Frameworks";
 			outputFileListPaths = (
 				"${PODS_ROOT}/Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker-frameworks-${CONFIGURATION}-output-files.xcfilelist",
-			);
-			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -257,13 +253,9 @@
 			inputFileListPaths = (
 				"${PODS_ROOT}/Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker-resources-${CONFIGURATION}-input-files.xcfilelist",
 			);
-			inputPaths = (
-			);
 			name = "[CP] Copy Pods Resources";
 			outputFileListPaths = (
 				"${PODS_ROOT}/Target Support Files/Pods-WorkoutTracker/Pods-WorkoutTracker-resources-${CONFIGURATION}-output-files.xcfilelist",
-			);
-			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -299,13 +291,13 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				DD04F0DD2ECD835E00BFFCEE /* WorkoutTracker/RNCameraView.swift in Sources */,
+				DD04F0DD2ECD835E00BFFCEE /* RNCameraView.swift in Sources */,
 				DD2777972ECFE47D0043C730 /* AppDelegate.mm in Sources */,
 				DD27779A2ECFE9100043C730 /* main in Sources */,
-				DD04F0DA2ECD82A100BFFCEE /* WorkoutTracker/RNCameraViewManager.m in Sources */,
-				DD04F0D82ECD827000BFFCEE /* WorkoutTracker/RNCameraViewManager.swift in Sources */,
-				DD04F0DE2ECD845E00BFFCEE /* WorkoutTracker/RNMediaPipe.swift in Sources */,
-				DD04F0E02ECD845F00BFFCEE /* WorkoutTracker/RNMediaPipe.m in Sources */,
+				DD04F0DA2ECD82A100BFFCEE /* RNCameraViewManager.m in Sources */,
+				DD04F0D82ECD827000BFFCEE /* RNCameraViewManager.swift in Sources */,
+				DD04F0DE2ECD845E00BFFCEE /* RNMediaPipe.swift in Sources */,
+				DD04F0E02ECD845F00BFFCEE /* RNMediaPipe.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -445,7 +437,10 @@
 					"-DFOLLY_CFG_NO_COROUTINES=1",
 					"-DFOLLY_HAVE_CLOCK_GETTIME=1",
 				);
-				OTHER_LDFLAGS = "$(inherited)  ";
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					" ",
+				);
 				REACT_NATIVE_PATH = "${PODS_ROOT}/../../node_modules/react-native";
 				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) DEBUG";
@@ -518,7 +513,10 @@
 					"-DFOLLY_CFG_NO_COROUTINES=1",
 					"-DFOLLY_HAVE_CLOCK_GETTIME=1",
 				);
-				OTHER_LDFLAGS = "$(inherited)  ";
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					" ",
+				);
 				REACT_NATIVE_PATH = "${PODS_ROOT}/../../node_modules/react-native";
 				SDKROOT = iphoneos;
 				USE_HERMES = true;

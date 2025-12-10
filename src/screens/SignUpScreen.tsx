@@ -128,8 +128,21 @@ const SignUpScreen: React.FC = () => {
                 >
                   <Ionicons name="arrow-back" size={24} color={UI_COLORS.DARK} />
                 </TouchableOpacity>
+                {/* Forward button to return to Enter Code page */}
+                {email.trim() && (
+                  <TouchableOpacity
+                    onPress={() => navigation.navigate('EnterCode', { 
+                      email: email.trim(), 
+                      type: 'email_verification',
+                      password: password 
+                    })}
+                    style={styles.forwardButton}
+                  >
+                    <Ionicons name="arrow-forward" size={24} color={UI_COLORS.DARK} />
+                  </TouchableOpacity>
+                )}
                 <Text style={styles.title}>Create Account</Text>
-                <Text style={styles.subtitle}>Join the fitness community</Text>
+                <Text style={styles.subtitle}>Personal Development Begins Here</Text>
               </View>
 
               {/* Sign Up Form */}
@@ -268,6 +281,12 @@ const styles = StyleSheet.create({
   backButton: {
     position: 'absolute',
     left: 0,
+    top: 0,
+    padding: 8,
+  },
+  forwardButton: {
+    position: 'absolute',
+    right: 0,
     top: 0,
     padding: 8,
   },

@@ -8,10 +8,15 @@ import {
   Animated,
   Dimensions,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { UI_COLORS } from '../utils/constants';
+import { soundService } from '../services/SoundService';
 
 const { width: screenWidth, height: screenHeight } = Dimensions.get('window');
+
+// Fire/flame orange color for the streak celebration
+const FIRE_COLOR = '#FF6B35';
 
 interface StreakCelebrationModalProps {
   visible: boolean;
@@ -25,201 +30,190 @@ const StreakCelebrationModal: React.FC<StreakCelebrationModalProps> = ({
   streakCount,
 }) => {
   const fireScale = useRef(new Animated.Value(0)).current;
-  const fireOpacity = useRef(new Animated.Value(0)).current;
-  const textScale = useRef(new Animated.Value(0)).current;
-  const textOpacity = useRef(new Animated.Value(0)).current;
+  const contentOpacity = useRef(new Animated.Value(0)).current;
+  const numberScale = useRef(new Animated.Value(0.5)).current;
 
   useEffect(() => {
     if (visible) {
+      // Play victory sound when modal appears
+      soundService.playVictorySound()
+        .then(() => console.log('[StreakCelebration] Victory sound played'))
+        .catch((error) => console.error('[StreakCelebration] Error playing victory sound:', error));
+
       // Reset animations
       fireScale.setValue(0);
-      fireOpacity.setValue(0);
-      textScale.setValue(0);
-      textOpacity.setValue(0);
+      contentOpacity.setValue(0);
+      numberScale.setValue(0.5);
 
-      // Animate fire icon
-      Animated.sequence([
-        Animated.parallel([
-          Animated.spring(fireScale, {
+      // Animate everything in parallel for reliability
+      Animated.parallel([
+        // Fire icon scales in
+        Animated.spring(fireScale, {
+          toValue: 1,
+          tension: 50,
+          friction: 7,
+          useNativeDriver: true,
+        }),
+        // Content fades in
+        Animated.timing(contentOpacity, {
+          toValue: 1,
+          duration: 400,
+          useNativeDriver: true,
+        }),
+        // Number scales in with bounce (slight delay via timing)
+        Animated.sequence([
+          Animated.delay(200),
+          Animated.spring(numberScale, {
             toValue: 1,
-            tension: 50,
-            friction: 7,
-            useNativeDriver: true,
-          }),
-          Animated.timing(fireOpacity, {
-            toValue: 1,
-            duration: 300,
-            useNativeDriver: true,
-          }),
-        ]),
-        // Then animate text
-        Animated.parallel([
-          Animated.spring(textScale, {
-            toValue: 1,
-            tension: 50,
-            friction: 7,
-            useNativeDriver: true,
-          }),
-          Animated.timing(textOpacity, {
-            toValue: 1,
-            duration: 300,
+            tension: 60,
+            friction: 6,
             useNativeDriver: true,
           }),
         ]),
       ]).start();
 
-      // Auto-dismiss after 4 seconds
-      const timer = setTimeout(() => {
-        onClose();
-      }, 4000);
+      // Start pulsing animation after initial animation
+      const pulseTimer = setTimeout(() => {
+        startPulseAnimation();
+      }, 1000);
 
-      return () => clearTimeout(timer);
+      return () => clearTimeout(pulseTimer);
     }
-  }, [visible]);
+  }, [visible, fireScale, contentOpacity, numberScale]);
 
-  // Continuous pulsing animation for fire
-  useEffect(() => {
-    if (visible) {
-      const pulseAnimation = Animated.loop(
-        Animated.sequence([
-          Animated.timing(fireScale, {
-            toValue: 1.1,
-            duration: 800,
-            useNativeDriver: true,
-          }),
-          Animated.timing(fireScale, {
-            toValue: 1,
-            duration: 800,
-            useNativeDriver: true,
-          }),
-        ])
-      );
-      pulseAnimation.start();
-
-      return () => pulseAnimation.stop();
-    }
-  }, [visible]);
+  const startPulseAnimation = () => {
+    Animated.loop(
+      Animated.sequence([
+        Animated.timing(fireScale, {
+          toValue: 1.1,
+          duration: 1000,
+          useNativeDriver: true,
+        }),
+        Animated.timing(fireScale, {
+          toValue: 1,
+          duration: 1000,
+          useNativeDriver: true,
+        }),
+      ])
+    ).start();
+  };
 
   return (
     <Modal
       visible={visible}
-      transparent={true}
+      transparent
       animationType="fade"
       onRequestClose={onClose}
     >
-      <View style={styles.modalOverlay}>
-        <TouchableOpacity
-          style={styles.backdrop}
-          activeOpacity={1}
-          onPress={onClose}
-        />
-        <View style={styles.modalContent}>
-          {/* Fire Icon with Animation */}
+      <SafeAreaView style={styles.container}>
+        <Animated.View style={[styles.content, { opacity: contentOpacity }]}>
+          {/* Fire Icon */}
           <Animated.View
             style={[
-              styles.fireContainer,
-              {
-                transform: [{ scale: fireScale }],
-                opacity: fireOpacity,
-              },
+              styles.iconContainer,
+              { transform: [{ scale: fireScale }] },
             ]}
           >
-            <Ionicons name="flame" size={120} color={UI_COLORS.DANGER} />
+            <Ionicons name="flame" size={100} color={FIRE_COLOR} />
           </Animated.View>
 
-          {/* Streak Count Text */}
+          {/* Streak Number - Hero Element */}
           <Animated.View
             style={[
-              styles.textContainer,
-              {
-                transform: [{ scale: textScale }],
-                opacity: textOpacity,
-              },
+              styles.numberContainer,
+              { transform: [{ scale: numberScale }] },
             ]}
           >
             <Text style={styles.streakNumber}>{streakCount}</Text>
-            <Text style={styles.streakLabel}>Day Winning Streak!</Text>
-            <Text style={styles.celebrationText}>🔥 Keep it up! 🔥</Text>
           </Animated.View>
 
-          {/* Close Button */}
+          {/* Title */}
+          <Text style={styles.title}>DAY WINNING STREAK!</Text>
+
+          {/* Subtitle */}
+          <Text style={styles.subtitle}>
+            You're building discipline and strength one day at a time. Keep the fire burning!
+          </Text>
+
+          {/* Continue Button */}
           <TouchableOpacity
+            style={styles.continueButton}
             onPress={onClose}
-            style={styles.closeButton}
+            activeOpacity={0.8}
           >
-            <Text style={styles.closeButtonText}>Continue</Text>
+            <Text style={styles.continueButtonText}>Continue</Text>
+            <Ionicons name="arrow-forward" size={24} color="white" />
           </TouchableOpacity>
-        </View>
-      </View>
+        </Animated.View>
+      </SafeAreaView>
     </Modal>
   );
 };
 
 const styles = StyleSheet.create({
-  modalOverlay: {
+  container: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+    backgroundColor: 'rgba(0, 0, 0, 0.95)',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  backdrop: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-  },
-  modalContent: {
-    backgroundColor: 'white',
-    borderRadius: 30,
-    padding: 40,
-    width: screenWidth * 0.85,
-    maxWidth: 400,
+  content: {
     alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.3,
-    shadowRadius: 20,
-    elevation: 10,
+    paddingHorizontal: 40,
   },
-  fireContainer: {
-    marginBottom: 30,
-    alignItems: 'center',
-    justifyContent: 'center',
+  iconContainer: {
+    marginBottom: 20,
   },
-  textContainer: {
-    alignItems: 'center',
-    marginBottom: 30,
+  numberContainer: {
+    marginBottom: 10,
   },
   streakNumber: {
-    fontSize: 64,
+    fontSize: 120,
     fontWeight: 'bold',
-    color: UI_COLORS.DANGER,
-    marginBottom: 8,
-  },
-  streakLabel: {
-    fontSize: 28,
-    fontWeight: '600',
-    color: UI_COLORS.DARK,
-    marginBottom: 12,
-  },
-  celebrationText: {
-    fontSize: 18,
-    color: UI_COLORS.DARK,
+    color: FIRE_COLOR,
     textAlign: 'center',
+    textShadowColor: FIRE_COLOR + '80',
+    textShadowOffset: { width: 0, height: 4 },
+    textShadowRadius: 12,
   },
-  closeButton: {
-    backgroundColor: UI_COLORS.PRIMARY,
-    paddingHorizontal: 40,
-    paddingVertical: 16,
-    borderRadius: 25,
-    minWidth: 150,
-    alignItems: 'center',
+  title: {
+    fontSize: 32,
+    fontWeight: 'bold',
+    color: FIRE_COLOR,
+    textAlign: 'center',
+    marginBottom: 20,
+    textShadowColor: FIRE_COLOR + '60',
+    textShadowOffset: { width: 0, height: 3 },
+    textShadowRadius: 8,
   },
-  closeButtonText: {
-    color: 'white',
+  subtitle: {
     fontSize: 18,
-    fontWeight: '600',
+    color: 'white',
+    textAlign: 'center',
+    marginBottom: 40,
+    opacity: 0.9,
+    lineHeight: 26,
+    paddingHorizontal: 10,
+  },
+  continueButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: UI_COLORS.PRIMARY,
+    paddingVertical: 18,
+    paddingHorizontal: 50,
+    borderRadius: 30,
+    gap: 10,
+    shadowColor: UI_COLORS.PRIMARY,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.4,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  continueButtonText: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    color: 'white',
   },
 });
 

@@ -8,7 +8,7 @@ import {
   ScrollView,
   TouchableOpacity,
 } from 'react-native';
-import { useFocusEffect } from '@react-navigation/native';
+import { useNavigation } from '@react-navigation/native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { UI_COLORS } from '../utils/constants';
 import DatePicker from '../components/DatePicker';
@@ -19,6 +19,7 @@ import GradientBackground from '../components/GradientBackground';
 import SwipeableScreen from '../components/SwipeableScreen';
 
 const DiaryScreen: React.FC = () => {
+  const navigation = useNavigation();
   const { isAuthenticated } = useAuth();
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
   const [workoutEntries, setWorkoutEntries] = useState<WorkoutRecord[]>([]);
@@ -57,11 +58,15 @@ const DiaryScreen: React.FC = () => {
   }, [loadWorkouts]);
 
   // Refresh workouts when screen comes into focus (e.g., after returning from Camera screen)
-  useFocusEffect(
-    useCallback(() => {
+  // Using navigation.addListener for more reliable focus detection in nested navigators
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('focus', () => {
+      console.log('[DiaryScreen] Focus event received - refreshing workout data');
       loadWorkouts();
-    }, [loadWorkouts])
-  );
+    });
+
+    return unsubscribe;
+  }, [navigation, loadWorkouts]);
 
 
   const formatTime = (timestamp: number) => {

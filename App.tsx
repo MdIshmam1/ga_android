@@ -35,7 +35,7 @@ import { supabase } from './src/services/supabase';
 
 // Types
 export type RootStackParamList = {
-  Onboarding: undefined;
+  Onboarding: { initialSlideIndex?: number } | undefined;
   Login: undefined;
   SignUp: undefined;
   ForgotPassword: undefined;
