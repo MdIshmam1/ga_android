@@ -1,7 +1,8 @@
-import { Platform, PermissionsAndroid, Alert } from 'react-native';
+import { Platform, PermissionsAndroid, Alert, NativeModules, NativeEventEmitter } from 'react-native';
 import { supabase } from './supabase';
 import { notificationPreferencesService } from './NotificationPreferencesService';
 import { createMMKV } from 'react-native-mmkv';
+import { TriggerType, RepeatFrequency } from '@notifee/react-native';
 
 // Note: @notifee/react-native should be installed for local notifications
 // For now, we'll create a service that can work with or without notifee
@@ -34,6 +35,8 @@ class PushNotificationService {
   private deviceToken: string | null = null;
   private notifee: any = null;
   private scheduledReminders: Map<string, string> = new Map(); // id -> notification id
+  private tokenPromiseResolve: ((token: string) => void) | null = null;
+  private tokenPromiseReject: ((error: Error) => void) | null = null;
 
   async initialize(userId?: string) {
     if (userId) {
@@ -64,6 +67,35 @@ class PushNotificationService {
 
     // Setup notification channels for Android
     await this.setupNotificationChannels();
+
+    // Setup iOS token listener if on iOS
+    if (Platform.OS === 'ios') {
+      this.setupIOSTokenListener();
+    }
+  }
+
+  /**
+   * Setup listener for iOS device token from native side
+   */
+  private setupIOSTokenListener() {
+    try {
+      // Listen for device token from native AppDelegate
+      // The token will be sent via a native event
+      const { DeviceTokenModule } = NativeModules;
+      if (DeviceTokenModule) {
+        const eventEmitter = new NativeEventEmitter(DeviceTokenModule);
+        eventEmitter.addListener('DeviceTokenReceived', (data: { token: string }) => {
+          console.log('[PushNotificationService] Device token received from native:', data.token);
+          if (this.tokenPromiseResolve) {
+            this.tokenPromiseResolve(data.token);
+            this.tokenPromiseResolve = null;
+            this.tokenPromiseReject = null;
+          }
+        });
+      }
+    } catch (error) {
+      console.warn('[PushNotificationService] Could not setup iOS token listener:', error);
+    }
   }
 
   /**
@@ -147,18 +179,60 @@ class PushNotificationService {
    */
   private async getDeviceToken(): Promise<string | null> {
     try {
-      // In a real implementation, this would use:
-      // - @react-native-firebase/messaging for FCM tokens
-      // - or native APNs token retrieval for iOS
-      
-      // For now, generate a placeholder token
-      // This should be replaced with actual token retrieval
-      const placeholderToken = `${Platform.OS}_${this.currentUserId}_${Date.now()}`;
-      
-      console.log('[PushNotificationService] Device token:', placeholderToken);
-      console.log('[PushNotificationService] Note: Replace with actual FCM/APNs token retrieval');
-      
-      return placeholderToken;
+      if (Platform.OS === 'ios') {
+        // Check if we have a cached token
+        const cachedToken = pushStorage.getString(DEVICE_TOKEN_KEY);
+        if (cachedToken) {
+          console.log('[PushNotificationService] Using cached APNs token');
+          return cachedToken;
+        }
+
+        // Try to get token from native module (with retries)
+        const { DeviceTokenModule } = NativeModules;
+        if (DeviceTokenModule && DeviceTokenModule.getDeviceToken) {
+          // Try up to 3 times with delays (token might not be ready immediately)
+          for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+              const token = await DeviceTokenModule.getDeviceToken();
+              if (token) {
+                console.log('[PushNotificationService] APNs token retrieved from native module:', token);
+                pushStorage.set(DEVICE_TOKEN_KEY, token);
+                return token;
+              }
+            } catch (nativeError: any) {
+              if (nativeError.code === 'NO_TOKEN' && attempt < 2) {
+                // Token not ready yet, wait and retry
+                console.log(`[PushNotificationService] Token not ready, retrying in ${(attempt + 1) * 1000}ms...`);
+                await new Promise<void>(resolve => setTimeout(() => resolve(), (attempt + 1) * 1000));
+                continue;
+              }
+              console.warn('[PushNotificationService] Could not get token from native module:', nativeError);
+            }
+          }
+        } else {
+          console.warn('[PushNotificationService] DeviceTokenModule not available');
+        }
+
+        // Fallback: Wait for token via event (with timeout)
+        return new Promise<string | null>((resolve) => {
+          this.tokenPromiseResolve = resolve;
+          this.tokenPromiseReject = null;
+
+          // Timeout after 5 seconds
+          setTimeout(() => {
+            if (this.tokenPromiseResolve === resolve) {
+              this.tokenPromiseResolve = null;
+              this.tokenPromiseReject = null;
+              console.warn('[PushNotificationService] Timeout waiting for device token via event');
+              resolve(null);
+            }
+          }, 5000);
+        });
+      } else {
+        // Android: For now, return null - FCM token retrieval would go here
+        console.log('[PushNotificationService] Android FCM token retrieval not yet implemented');
+        return null;
+      }
     } catch (error) {
       console.error('[PushNotificationService] Error getting device token:', error);
       return null;
@@ -295,9 +369,9 @@ class PushNotificationService {
           },
         },
         {
-          type: 1, // TIMESTAMP
+          type: TriggerType.TIMESTAMP,
           timestamp: trigger.getTime(),
-          repeatFrequency: 1, // DAILY
+          repeatFrequency: RepeatFrequency.DAILY,
         }
       );
 
@@ -342,6 +416,9 @@ class PushNotificationService {
       // Cancel existing warning if any
       await this.cancelStreakWarning();
 
+      // Ensure timestamp is an integer (milliseconds since epoch)
+      const timestamp = Math.floor(warningTime.getTime());
+
       await this.notifee.createTriggerNotification(
         {
           id: 'streak_warning',
@@ -363,8 +440,8 @@ class PushNotificationService {
           },
         },
         {
-          type: 1, // TIMESTAMP
-          timestamp: warningTime.getTime(),
+          type: TriggerType.TIMESTAMP,
+          timestamp: timestamp, // Explicitly ensure it's an integer
         }
       );
 

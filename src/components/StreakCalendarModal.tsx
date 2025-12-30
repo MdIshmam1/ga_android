@@ -161,15 +161,21 @@ const StreakCalendarModal: React.FC<StreakCalendarModalProps> = ({
                   today && styles.todayCell,
                 ]}
               >
+                {/* Show icon as background (vibrant) */}
                 {completed ? (
-                  <Ionicons name="flame" size={24} color={UI_COLORS.DANGER} />
+                  <Ionicons name="flame" size={28} color={UI_COLORS.DANGER} />
                 ) : isPastDay ? (
-                  <Ionicons name="close-outline" size={22} color="#999" />
-                ) : (
-                  <Text style={[styles.dayText, today && styles.todayText]}>
-                    {day}
-                  </Text>
-                )}
+                  <Ionicons name="close-outline" size={22} color={UI_COLORS.DANGER} />
+                ) : null}
+                
+                {/* Date number on top with visibility styling */}
+                <Text style={[
+                  styles.dayText, 
+                  today && styles.todayText,
+                  (completed || isPastDay) && styles.dayTextOverIcon
+                ]}>
+                  {day}
+                </Text>
               </View>
             );
           })}
@@ -305,6 +311,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: 4,
+    position: 'relative',
   },
   todayCell: {
     backgroundColor: UI_COLORS.PRIMARY + '20',
@@ -313,10 +320,17 @@ const styles = StyleSheet.create({
   dayText: {
     fontSize: 14,
     color: UI_COLORS.DARK,
+    position: 'absolute',
+    zIndex: 2,
   },
   todayText: {
     fontWeight: 'bold',
     color: UI_COLORS.PRIMARY,
+  },
+  dayTextOverIcon: {
+    color: UI_COLORS.DARK,
+    fontWeight: 'bold',
+    fontSize: 13,
   },
   loadingContainer: {
     padding: 40,

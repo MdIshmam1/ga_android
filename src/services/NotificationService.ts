@@ -38,6 +38,15 @@ class NotificationService {
     data?: Notification['data']
   ): Promise<{ success: boolean; notificationId?: string; error?: string }> {
     try {
+      // Check user preferences (except for setup notifications which are always allowed)
+      if (type !== 'daily_challenge_setup') {
+        const shouldNotify = await notificationPreferencesService.shouldNotify(type);
+        if (!shouldNotify) {
+          // User has disabled this notification type, silently skip
+          return { success: true };
+        }
+      }
+
       // Check for duplicate notifications (same type, same user, within last hour)
       const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
       const { data: existing } = await supabase
@@ -97,7 +106,10 @@ class NotificationService {
       // Check cache first
       const cached = this.getCachedNotifications();
       if (cached) {
-        return cached;
+        // Defensive filtering: always filter dismissed notifications from cache
+        // This handles cases where cache was set before a notification was dismissed
+        const filtered = includeDismissed ? cached : cached.filter(n => !n.dismissed);
+        return filtered;
       }
 
       // Fetch from database
@@ -124,9 +136,13 @@ class NotificationService {
       return notifications || [];
     } catch (error: any) {
       console.error('[NotificationService] Error getting notifications:', error);
-      // Return cached data if available
+      // Return cached data if available, but filter dismissed notifications
       const cached = this.getCachedNotifications();
-      return cached || [];
+      if (cached) {
+        const filtered = includeDismissed ? cached : cached.filter(n => !n.dismissed);
+        return filtered;
+      }
+      return [];
     }
   }
 
@@ -192,6 +208,12 @@ class NotificationService {
 
       // Invalidate cache
       this.invalidateCache();
+
+      // Force a fresh fetch after a brief delay to ensure DB update propagates
+      // This prevents race condition where cache is repopulated with stale data
+      setTimeout(() => {
+        this.invalidateCache(); // Double-check cache is cleared
+      }, 100);
 
       return { success: true };
     } catch (error: any) {

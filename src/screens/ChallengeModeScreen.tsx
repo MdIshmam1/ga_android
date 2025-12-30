@@ -32,6 +32,9 @@ const ChallengeModeScreen: React.FC = () => {
   const navigation = useNavigation();
   const route = useRoute<RouteProp<RootStackParamList, 'ChallengeMode'>>();
   const [selectedMode, setSelectedMode] = useState<ChallengeMode>(null);
+  
+  // Detect if this is a group challenge
+  const isGroupChallenge = !!route.params?.groupId;
 
   const handleModeSelect = (mode: 'coop' | 'vs') => {
     setSelectedMode(mode);
@@ -54,7 +57,9 @@ const ChallengeModeScreen: React.FC = () => {
           <TouchableOpacity onPress={handleBack} style={styles.backButton}>
             <Ionicons name="arrow-back" size={24} color="white" />
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Challenge a Friend</Text>
+          <Text style={styles.headerTitle}>
+            {isGroupChallenge ? 'Challenge Group' : 'Challenge a Friend'}
+          </Text>
           <View style={styles.placeholder} />
         </View>
 
@@ -70,8 +75,18 @@ const ChallengeModeScreen: React.FC = () => {
               <Ionicons name="people" size={40} color={UI_COLORS.SUCCESS} />
               <Text style={styles.modeTitle}>CO-OP MODE</Text>
               <Text style={styles.modeDescription}>
-                Work together to complete a daily challenge
+                {isGroupChallenge 
+                  ? 'All group members must complete the target together'
+                  : 'Work together to complete a daily challenge'}
               </Text>
+              {isGroupChallenge && (
+                <View style={styles.activationInfoBadge}>
+                  <Ionicons name="information-circle-outline" size={14} color={UI_COLORS.SUCCESS} />
+                  <Text style={styles.activationInfoText}>
+                    All members must accept to activate
+                  </Text>
+                </View>
+              )}
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -82,14 +97,30 @@ const ChallengeModeScreen: React.FC = () => {
               <Ionicons name="trophy" size={40} color={UI_COLORS.WARNING} />
               <Text style={styles.modeTitle}>VS. MODE</Text>
               <Text style={styles.modeDescription}>
-                Compete to see who can do the most reps
+                {isGroupChallenge 
+                  ? 'Compete against group members - most reps wins!'
+                  : 'Compete to see who can do the most reps'}
               </Text>
+              {isGroupChallenge && (
+                <View style={[styles.activationInfoBadge, { backgroundColor: UI_COLORS.WARNING + '15' }]}>
+                  <Ionicons name="information-circle-outline" size={14} color={UI_COLORS.WARNING} />
+                  <Text style={[styles.activationInfoText, { color: UI_COLORS.WARNING }]}>
+                    At least 50% of members must accept
+                  </Text>
+                </View>
+              )}
             </TouchableOpacity>
           </View>
         ) : selectedMode === 'coop' ? (
-          <CoopModeScreen onBack={() => setSelectedMode(null)} />
+          <CoopModeScreen 
+            onBack={() => setSelectedMode(null)} 
+            navigation={navigation}
+          />
         ) : (
-          <VsModeScreen onBack={() => setSelectedMode(null)} />
+          <VsModeScreen 
+            onBack={() => setSelectedMode(null)} 
+            navigation={navigation}
+          />
         )}
       </SafeAreaView>
     </GradientBackground>
@@ -98,14 +129,17 @@ const ChallengeModeScreen: React.FC = () => {
 
 interface CoopModeScreenProps {
   onBack: () => void;
+  navigation: any;
 }
 
-const CoopModeScreen: React.FC<CoopModeScreenProps> = ({ onBack }) => {
+const CoopModeScreen: React.FC<CoopModeScreenProps> = ({ onBack, navigation }) => {
   const route = useRoute<RouteProp<RootStackParamList, 'ChallengeMode'>>();
   const { user } = useAuth();
   
-  // Get participant IDs from route params (passed from Friends/Group screen)
+  // Get participant IDs and groupId from route params (passed from Friends/Group screen)
   const participantIds = route.params?.participantIds || [];
+  const groupId = route.params?.groupId;
+  const isGroupChallenge = !!groupId;
   
   const [selectedExercises, setSelectedExercises] = useState<Set<'squat' | 'pushup'>>(new Set());
   const [squatRepTarget, setSquatRepTarget] = useState<string>('');
@@ -217,15 +251,22 @@ const CoopModeScreen: React.FC<CoopModeScreenProps> = ({ onBack }) => {
             endDateTime, // End date/time
             participantIds,
             startDateTime, // Start date/time
-            isRecurring // Recurring flag
+            isRecurring, // Recurring flag
+            groupId // Pass groupId for group challenges
           );
         })
       );
 
       const allSuccess = results.every(r => r.success);
       if (allSuccess) {
+        // If challenge was created from Friends screen, navigate back to Friends
+        const friendId = route.params?.friendId;
+        const navigateToFriends = () => {
+          navigation.navigate('MainTabs', { screen: 'Friends' });
+        };
+        
         Alert.alert('Success', 'CO-OP Challenge created!', [
-          { text: 'OK', onPress: onBack },
+          { text: 'OK', onPress: friendId ? navigateToFriends : onBack },
         ]);
       } else {
         const errors = results.filter(r => !r.success).map(r => r.error).join(', ');
@@ -241,8 +282,19 @@ const CoopModeScreen: React.FC<CoopModeScreenProps> = ({ onBack }) => {
     <ScrollView style={styles.content} contentContainerStyle={styles.scrollContent}>
       <Text style={styles.sectionTitle}>CO-OP MODE</Text>
       <Text style={styles.sectionDescription}>
-        Work together to complete a challenge. Both users must complete this challenge for it to count as a win - Don't let your accountability partner down!
+        {isGroupChallenge 
+          ? 'Work together as a group! All members must complete the target for the group to win.'
+          : 'Work together to complete a challenge. Both users must complete this challenge for it to count as a win - Don\'t let your accountability partner down!'}
       </Text>
+      
+      {isGroupChallenge && (
+        <View style={styles.groupActivationBanner}>
+          <Ionicons name="information-circle" size={20} color={UI_COLORS.SUCCESS} />
+          <Text style={styles.groupActivationText}>
+            All group members must accept for this challenge to activate.
+          </Text>
+        </View>
+      )}
 
       {/* Exercise Selection - Multi-select */}
       <View style={styles.section}>
@@ -443,17 +495,19 @@ const CoopModeScreen: React.FC<CoopModeScreenProps> = ({ onBack }) => {
 
 interface VsModeScreenProps {
   onBack: () => void;
+  navigation: any;
 }
 
 type ChallengeModeRouteProp = RouteProp<RootStackParamList, 'ChallengeMode'>;
 
-const VsModeScreen: React.FC<VsModeScreenProps> = ({ onBack }) => {
+const VsModeScreen: React.FC<VsModeScreenProps> = ({ onBack, navigation }) => {
   const { user } = useAuth();
   const route = useRoute<ChallengeModeRouteProp>();
-  const navigation = useNavigation();
   
-  // Get participant IDs from route params (passed from Friends/Group screen)
+  // Get participant IDs and groupId from route params (passed from Friends/Group screen)
   const participantIds = route.params?.participantIds || [];
+  const groupId = route.params?.groupId;
+  const isGroupChallenge = !!groupId;
   
   const [selectedExercises, setSelectedExercises] = useState<Set<'squat' | 'pushup'>>(new Set());
   const [startDate, setStartDate] = useState<Date>(new Date());
@@ -531,15 +585,22 @@ const VsModeScreen: React.FC<VsModeScreenProps> = ({ onBack }) => {
             endDateTime, // End date/time
             participantIds,
             startDateTime, // Start date/time
-            isRecurring // Recurring flag
+            isRecurring, // Recurring flag
+            groupId // Pass groupId for group challenges
           );
         })
       );
 
       const allSuccess = results.every(r => r.success);
       if (allSuccess) {
+        // If challenge was created from Friends screen, navigate back to Friends
+        const friendId = route.params?.friendId;
+        const navigateToFriends = () => {
+          navigation.navigate('MainTabs', { screen: 'Friends' });
+        };
+        
         Alert.alert('Success', 'VS Challenge created!', [
-          { text: 'OK', onPress: onBack },
+          { text: 'OK', onPress: friendId ? navigateToFriends : onBack },
         ]);
       } else {
         const errors = results.filter(r => !r.success).map(r => r.error).join(', ');
@@ -555,8 +616,19 @@ const VsModeScreen: React.FC<VsModeScreenProps> = ({ onBack }) => {
     <ScrollView style={styles.content} contentContainerStyle={styles.scrollContent}>
       <Text style={styles.sectionTitle}>VS. MODE</Text>
       <Text style={styles.sectionDescription}>
-        Compete head-to-head! Most reps wins. Scores update in real-time.
+        {isGroupChallenge 
+          ? 'Compete against your group members! The person with the most reps by the deadline wins.'
+          : 'Compete head-to-head! Most reps wins. Scores update in real-time.'}
       </Text>
+      
+      {isGroupChallenge && (
+        <View style={[styles.groupActivationBanner, { backgroundColor: UI_COLORS.WARNING + '15', borderColor: UI_COLORS.WARNING + '30' }]}>
+          <Ionicons name="information-circle" size={20} color={UI_COLORS.WARNING} />
+          <Text style={[styles.groupActivationText, { color: UI_COLORS.WARNING }]}>
+            At least 50% of group members must accept for this challenge to activate.
+          </Text>
+        </View>
+      )}
 
       {/* Exercise Selection - Multi-select */}
       <View style={styles.section}>
@@ -968,6 +1040,40 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     padding: 20,
     fontStyle: 'italic',
+  },
+  // Group challenge activation info styles
+  activationInfoBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    backgroundColor: UI_COLORS.SUCCESS + '15',
+    borderRadius: 8,
+  },
+  activationInfoText: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: UI_COLORS.SUCCESS,
+  },
+  groupActivationBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 14,
+    backgroundColor: UI_COLORS.SUCCESS + '15',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: UI_COLORS.SUCCESS + '30',
+    marginBottom: 20,
+  },
+  groupActivationText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '500',
+    color: UI_COLORS.SUCCESS,
+    lineHeight: 18,
   },
 });
 

@@ -259,8 +259,9 @@ const DailyChallengeScreen: React.FC = () => {
               </View>
               
               <Text style={styles.streakDescription}>
-                Your daily streak is the heart of this app. Every day you complete your daily challenge, 
-                your streak grows. Miss a day, and it resets to zero.
+                Daily action strengthens discipline. Starting is the hardest part, once you start - don't stop!
+                {'\n\n'}
+                Every day you complete your daily challenge, your streak grows. Miss a day, and it resets to zero.
               </Text>
               
               <View style={styles.streakTips}>

@@ -61,7 +61,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   contentContainer: {
-    flexGrow: 1,
+    paddingTop: 20,
+    paddingBottom: 20,
   },
 });
 

@@ -87,6 +87,7 @@ export interface Challenge {
   resigned_by: string | null;
   resigned_at: string | null;
   end_reason: 'completed' | 'expired' | 'resigned' | 'cancelled' | null;
+  group_id: string | null; // For group challenges (null for individual/friend challenges)
   created_at: string;
 }
 

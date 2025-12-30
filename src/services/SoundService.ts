@@ -2,8 +2,12 @@ import Sound from 'react-native-sound';
 import { Platform, Vibration } from 'react-native';
 import Tts from 'react-native-tts';
 
-// Enable playback in silence mode (iOS)
-Sound.setCategory('Playback');
+// Enable playback in silence mode (iOS) with options
+if (Platform.OS === 'ios') {
+  Sound.setCategory('Playback', true); // Second parameter: mixWithOthers = true
+} else {
+  Sound.setCategory('Playback');
+}
 
 class SoundService {
   private victorySound: Sound | null = null;

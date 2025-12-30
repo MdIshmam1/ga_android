@@ -95,9 +95,31 @@ const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
 
   const handleDismiss = async (notificationId: string, e: any) => {
     e.stopPropagation();
+    e.preventDefault?.(); // Add this for extra safety
     await notificationService.dismissNotification(notificationId);
     onDismiss(notificationId);
   };
+
+  // Calculate dynamic height based on notification count
+  const calculateModalHeight = (): number => {
+    const headerHeight = 60;
+    const notificationHeight = 110; // Approximate height per notification
+    const emptyStateHeight = 110; // Height for empty state
+    
+    if (notifications.length === 0) {
+      return headerHeight + emptyStateHeight; // ~170px
+    } else if (notifications.length === 1) {
+      return headerHeight + notificationHeight; // ~170px
+    } else if (notifications.length === 2) {
+      return headerHeight + (notificationHeight * 2); // ~280px
+    } else {
+      // 3 or more: max at 3 notifications visible
+      return headerHeight + (notificationHeight * 3); // ~390px
+    }
+  };
+
+  const modalHeight = calculateModalHeight();
+  const contentHeight = modalHeight - 60; // Subtract header height
 
   const renderNotification = ({ item }: { item: Notification }) => {
     const iconInfo = getNotificationIcon(item.type);
@@ -126,6 +148,10 @@ const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
         <TouchableOpacity
           style={styles.dismissButton}
           onPress={(e) => handleDismiss(item.id, e)}
+          onPressIn={(e) => {
+            // Stop propagation immediately on press start
+            e.stopPropagation();
+          }}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
         >
           <Ionicons name="close" size={18} color={UI_COLORS.DARK} />
@@ -146,14 +172,22 @@ const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
         activeOpacity={1}
         onPress={onClose}
       >
-        <View style={styles.dropdown} onStartShouldSetResponder={() => true}>
+        <TouchableOpacity
+          style={[styles.dropdown, { height: modalHeight }]}
+          activeOpacity={1}
+          onPress={(e) => e.stopPropagation()}
+        >
           <View style={styles.header}>
             <Text style={styles.headerTitle}>Notifications</Text>
-            <TouchableOpacity onPress={onClose} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+            <TouchableOpacity 
+              onPress={onClose} 
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              style={styles.closeButton}
+            >
               <Ionicons name="close" size={24} color={UI_COLORS.DARK} />
             </TouchableOpacity>
           </View>
-          <View style={styles.contentContainer}>
+          <View style={[styles.contentContainer, { height: contentHeight }]}>
             {notifications.length === 0 ? (
               <View style={styles.emptyState}>
                 <Ionicons name="notifications-off-outline" size={48} color={UI_COLORS.DARK} style={styles.emptyIcon} />
@@ -169,7 +203,7 @@ const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
               />
             )}
           </View>
-        </View>
+        </TouchableOpacity>
       </TouchableOpacity>
     </Modal>
   );
@@ -180,14 +214,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.5)',
     justifyContent: 'flex-start',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     paddingTop: 60,
-    paddingRight: 16,
+    paddingHorizontal: 20,
   },
   dropdown: {
-    width: screenWidth * 0.85,
-    maxHeight: screenHeight * 0.7,
-    minHeight: 200,
+    width: screenWidth * 0.9,
+    maxWidth: 500,
     backgroundColor: 'white',
     borderRadius: 16,
     shadowColor: '#000',
@@ -204,15 +237,18 @@ const styles = StyleSheet.create({
     padding: 16,
     borderBottomWidth: 1,
     borderBottomColor: '#E5E5E5',
+    height: 60, // Fixed header height
   },
   headerTitle: {
     fontSize: 20,
     fontWeight: 'bold',
     color: UI_COLORS.DARK,
   },
+  closeButton: {
+    padding: 4,
+  },
   contentContainer: {
-    flex: 1,
-    minHeight: 100,
+    // Height is set dynamically via inline style
   },
   list: {
     flex: 1,

@@ -89,6 +89,12 @@ const CameraScreen: React.FC<CameraScreenProps> = ({
   
   // Voice toggle state
   const [voiceEnabled, setVoiceEnabled] = useState<boolean>(true);
+  
+  // Countdown state - track countdown phase and overlay visibility
+  const [isCountdownActive, setIsCountdownActive] = useState(false);
+  const [countdown, setCountdown] = useState(5);
+  const [showReadyOverlay, setShowReadyOverlay] = useState(true); // Show when not recording
+  const countdownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   useEffect(() => {
     // Initialize voice service
@@ -132,8 +138,22 @@ const CameraScreen: React.FC<CameraScreenProps> = ({
     // Initialize session rep counters
     setSessionSquatReps(0);
     setSessionPushupReps(0);
+    
+    // Show dark overlay initially (unless in tutorial mode or auto-starting)
+    if (!tutorialMode && !autoStartRecording) {
+      setShowReadyOverlay(true);
+      setIsCountdownActive(false);
+    } else {
+      // In tutorial mode or auto-start, skip the overlay
+      setShowReadyOverlay(false);
+      setIsCountdownActive(false);
+    }
 
     return () => {
+      // Clear countdown interval
+      if (countdownIntervalRef.current) {
+        clearInterval(countdownIntervalRef.current);
+      }
       // Stop camera when component unmounts
       cameraRef.current?.stopCamera();
       // End workout session when leaving camera (only for authenticated users)
@@ -146,7 +166,80 @@ const CameraScreen: React.FC<CameraScreenProps> = ({
       // Stop any ongoing speech
       voiceService.stop();
     };
-  }, [tutorialMode]);
+  }, [tutorialMode, autoStartRecording]);
+  
+  // Extract recording start logic
+  const actuallyStartRecording = async () => {
+    console.log('[CameraScreen] ▶️ Actually starting recording after countdown');
+    const success = await cameraRef.current?.startRecording();
+    if (success) {
+      setIsRecording(true);
+      isRecordingRef.current = true;  // Update ref immediately for processLandmarks
+      
+      // Reset rep count when recording starts (calibration should be complete by now)
+      // This ensures we start counting from 0 after calibration is done
+      exerciseManager.resetRepCount();
+      setRepCount(0);
+      setPreviousRepCount(0);
+      setSessionSquatReps(0);
+      setSessionPushupReps(0);
+      // Reset refs too
+      sessionSquatRepsRef.current = 0;
+      sessionPushupRepsRef.current = 0;
+      console.log('[CameraScreen] ✅ Rep count reset - starting fresh after calibration');
+      
+      // Reset voice service for new recording
+      voiceService.resetLastSpokenRep();
+      
+      // Only create Supabase session if NOT in tutorial mode
+      if (!tutorialMode) {
+        // Start a new workout session when recording starts
+        // This will automatically end any existing session first
+        console.log('[CameraScreen] ✅ Recording started, creating NEW workout session');
+        const newSession = await supabaseWorkoutService.startWorkoutSession();
+        if (newSession) {
+          console.log('[CameraScreen] ✅ New session created:', newSession.id);
+        } else {
+          console.error('[CameraScreen] ❌ Failed to create new session');
+          Alert.alert('Error', 'Failed to create workout session');
+          // Stop recording if session creation failed
+          await cameraRef.current?.stopRecording();
+          setIsRecording(false);
+          isRecordingRef.current = false;
+          setShowReadyOverlay(true); // Show dark overlay again
+          return;
+        }
+      } else {
+        // In tutorial mode, just start recording - no Supabase calls
+        console.log('[CameraScreen] ✅ Recording started (tutorial mode)');
+      }
+    } else {
+      Alert.alert('Error', 'Failed to start recording');
+      setShowReadyOverlay(true); // Show dark overlay again on error
+    }
+  };
+
+  // Countdown timer function
+  const startCountdown = () => {
+    setIsCountdownActive(true);
+    setShowReadyOverlay(false); // Remove dark overlay
+    setCountdown(5);
+    
+    countdownIntervalRef.current = setInterval(() => {
+      setCountdown((prev) => {
+        if (prev <= 1) {
+          // Countdown finished - start recording
+          if (countdownIntervalRef.current) {
+            clearInterval(countdownIntervalRef.current);
+          }
+          setIsCountdownActive(false);
+          actuallyStartRecording(); // Call recording start logic
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+  };
 
   // Allow orientation changes when camera screen is focused
   useFocusEffect(
@@ -444,6 +537,8 @@ const CameraScreen: React.FC<CameraScreenProps> = ({
       if (success) {
         setIsRecording(false);
         isRecordingRef.current = false;  // Update ref immediately
+        setIsCountdownActive(false); // Reset countdown state
+        setShowReadyOverlay(true); // Show dark overlay again
         
         // Only use Supabase if NOT in tutorial mode
         if (!tutorialMode) {
@@ -472,49 +567,19 @@ const CameraScreen: React.FC<CameraScreenProps> = ({
       }
     } else {
       // Start recording
-      console.log('[CameraScreen] ▶️ START RECORDING button pressed');
-      const success = await cameraRef.current?.startRecording();
-      if (success) {
-        setIsRecording(true);
-        isRecordingRef.current = true;  // Update ref immediately for processLandmarks
-        
-        // Reset rep count when recording starts (calibration should be complete by now)
-        // This ensures we start counting from 0 after calibration is done
-        exerciseManager.resetRepCount();
-        setRepCount(0);
-        setPreviousRepCount(0);
-        setSessionSquatReps(0);
-        setSessionPushupReps(0);
-        // Reset refs too
-        sessionSquatRepsRef.current = 0;
-        sessionPushupRepsRef.current = 0;
-        console.log('[CameraScreen] ✅ Rep count reset - starting fresh after calibration');
-        
-        // Reset voice service for new recording
-        voiceService.resetLastSpokenRep();
-        
-        // Only create Supabase session if NOT in tutorial mode
-        if (!tutorialMode) {
-          // Start a new workout session when recording starts
-          // This will automatically end any existing session first
-          console.log('[CameraScreen] ✅ Recording started, creating NEW workout session');
-          const newSession = await supabaseWorkoutService.startWorkoutSession();
-          if (newSession) {
-            console.log('[CameraScreen] ✅ New session created:', newSession.id);
-          } else {
-            console.error('[CameraScreen] ❌ Failed to create new session');
-            Alert.alert('Error', 'Failed to create workout session');
-            // Stop recording if session creation failed
-            await cameraRef.current?.stopRecording();
-            setIsRecording(false);
-            return;
-          }
-        } else {
-          // In tutorial mode, just start recording - no Supabase calls
-          console.log('[CameraScreen] ✅ Recording started (tutorial mode)');
+      if (isCountdownActive) {
+        // Cancel countdown if already active
+        console.log('[CameraScreen] ⏹️ CANCEL COUNTDOWN button pressed');
+        if (countdownIntervalRef.current) {
+          clearInterval(countdownIntervalRef.current);
         }
+        setIsCountdownActive(false);
+        setShowReadyOverlay(true); // Show dark overlay again
+        setCountdown(5); // Reset countdown
       } else {
-        Alert.alert('Error', 'Failed to start recording');
+        // Start countdown
+        console.log('[CameraScreen] ▶️ START RECORDING button pressed - starting countdown');
+        startCountdown();
       }
     }
   };
@@ -619,6 +684,24 @@ const CameraScreen: React.FC<CameraScreenProps> = ({
           setOrientation(event.nativeEvent.orientation);
         }}
       />
+
+      {/* Dark Overlay - shows when not recording and countdown not active */}
+      {showReadyOverlay && !isCountdownActive && (
+        <View style={styles.readyOverlay} pointerEvents="box-none">
+          <View style={styles.readyMessageContainer} pointerEvents="auto">
+            <Ionicons name="videocam" size={48} color="white" />
+            <Text style={styles.readyTitle}>Press Record to Start</Text>
+            <Ionicons name="arrow-down" size={24} color="white" style={styles.readyArrow} />
+          </View>
+        </View>
+      )}
+
+      {/* Countdown Overlay - shows during countdown */}
+      {isCountdownActive && (
+        <View style={styles.countdownOverlay} pointerEvents="box-none">
+          <Text style={styles.countdownText}>{countdown}</Text>
+        </View>
+      )}
 
       {/* Pose Overlay - now with stance-aware coloring */}
       <SVGPoseOverlay 
@@ -775,6 +858,7 @@ const styles = StyleSheet.create({
   uiContainer: {
     flex: 1,
     justifyContent: 'space-between',
+    zIndex: 150,
   },
   topBar: {
     flexDirection: 'row',
@@ -1008,6 +1092,49 @@ const styles = StyleSheet.create({
   },
   exerciseNameValue: {
     fontSize: 18, // Slightly smaller for text vs numbers
+  },
+  // Ready overlay styles
+  readyOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 100,
+  },
+  readyMessageContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 40,
+  },
+  readyTitle: {
+    color: 'white',
+    fontSize: 20,
+    fontWeight: '600',
+    marginTop: 16,
+    marginBottom: 24,
+    textAlign: 'center',
+  },
+  readyCountdown: {
+    color: 'white',
+    fontSize: 64,
+    fontWeight: 'bold',
+    marginBottom: 16,
+  },
+  readyArrow: {
+    marginTop: 8,
+  },
+  // Countdown overlay styles
+  countdownOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 100,
+    pointerEvents: 'box-none',
+  },
+  countdownText: {
+    color: 'white',
+    fontSize: 120,
+    fontWeight: 'bold',
   },
 });
 

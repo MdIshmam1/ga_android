@@ -26,6 +26,7 @@ import { socialService } from '../services/SocialService';
 import NotificationDropdown from '../components/NotificationDropdown';
 import { notificationService } from '../services/NotificationService';
 import { pushNotificationService } from '../services/PushNotificationService';
+import { notificationPreferencesService } from '../services/NotificationPreferencesService';
 import { Notification } from '../types/supabase';
 import { profileCacheService } from '../services/ProfileCacheService';
 
@@ -223,10 +224,14 @@ const HomeScreen: React.FC = () => {
   }, [user?.id]);
 
   const handleNotificationDismiss = useCallback((notificationId: string) => {
+    // Optimistically update UI
+    // Note: NotificationDropdown already calls dismissNotification() to update the database
+    // We just need to update the local state here
     setNotifications(prev => prev.filter(n => n.id !== notificationId));
-    // Reload to ensure sync
-    loadNotifications();
-  }, [loadNotifications]);
+    
+    // Don't reload immediately - let the next focus event handle refresh
+    // This avoids race conditions with DB propagation
+  }, []);
 
   // Load profile data on mount only
   useEffect(() => {
@@ -246,6 +251,45 @@ const HomeScreen: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []); // Only run on mount
 
+  // Automatically register device for push notifications if enabled
+  useEffect(() => {
+    const setupPushNotifications = async () => {
+      if (!isAuthenticated || !user?.id) {
+        return;
+      }
+
+      try {
+        // Initialize push notification service
+        await pushNotificationService.initialize(user.id);
+        
+        // Check if push notifications are enabled in preferences
+        const preferences = await notificationPreferencesService.getPreferences();
+        
+        // If push is enabled, automatically register device
+        if (preferences?.push_enabled) {
+          console.log('[HomeScreen] Push notifications enabled - registering device...');
+          const result = await pushNotificationService.registerDevice();
+          if (result.success) {
+            console.log('[HomeScreen] ✅ Device registered for push notifications');
+          } else {
+            console.warn('[HomeScreen] ⚠️ Failed to register device:', result.error);
+          }
+        } else {
+          console.log('[HomeScreen] Push notifications not enabled in preferences - skipping device registration');
+        }
+      } catch (error) {
+        console.error('[HomeScreen] Error setting up push notifications:', error);
+      }
+    };
+    
+    // Run after a short delay to ensure other services are initialized
+    const timer = setTimeout(() => {
+      setupPushNotifications();
+    }, 1000);
+    
+    return () => clearTimeout(timer);
+  }, [isAuthenticated, user?.id]);
+
   // Reload when screen comes into focus to check for:
   // 1. Daily challenge changes (new/modified challenges)
   // 2. Exercise activity (progress bars update)
@@ -261,6 +305,9 @@ const HomeScreen: React.FC = () => {
         try {
           // Refresh user data to pick up any profile changes (like username updates)
           await refreshUser();
+          
+          // Check and process expired challenges (backup to cron job)
+          await socialService.checkExpiredChallenges();
           
           // Check for completion first, then load profile data
           // This ensures we detect the completion change before updating the state
@@ -393,34 +440,33 @@ const HomeScreen: React.FC = () => {
         {/* Spacing between Record Workout and secondary buttons */}
         <View style={styles.buttonSpacing} />
 
-        {/* Daily Goals Section */}
-        {dailyChallenges.length > 0 && (() => {
-          // Calculate overall progress using weighted average by target reps
-          // Each goal's completion is capped at 100% (extra reps don't count)
-          const totalTargets = dailyChallenges.reduce((sum, c) => sum + (c.targetReps || 0), 0);
-          const overallProgressPercent = totalTargets > 0
-            ? dailyChallenges.reduce((sum, challenge) => {
-                if (!challenge.targetReps) return sum;
-                // Cap each goal's completion at 100%
-                const goalCompletion = Math.min(100, (challenge.progress / challenge.targetReps) * 100);
-                // Weight by target reps: (completion% / 100) * targetReps
-                return sum + (goalCompletion / 100) * challenge.targetReps;
-              }, 0) / totalTargets * 100
-            : 0;
-          const allCompleted = dailyChallenges.every(c => c.isCompleted);
-          
-          // Get progress bar color based on completion
-          const getProgressColor = (percent: number) => {
-            if (percent >= 100) return UI_COLORS.SUCCESS;
-            if (percent >= 75) return UI_COLORS.WARNING;
-            if (percent >= 50) return '#3B82F6'; // Blue
-            if (percent >= 25) return '#8B5CF6'; // Purple
-            return UI_COLORS.PRIMARY;
-          };
-          
-          return (
-            <View style={styles.dailyGoalsSection}>
-              {/* Combined Progress Card (always visible, expands to show individual bars) */}
+        {/* Daily Goals Section - Always visible */}
+        <View style={styles.dailyGoalsSection}>
+          {dailyChallenges.length > 0 ? (() => {
+            // Calculate overall progress using weighted average by target reps
+            // Each goal's completion is capped at 100% (extra reps don't count)
+            const totalTargets = dailyChallenges.reduce((sum, c) => sum + (c.targetReps || 0), 0);
+            const overallProgressPercent = totalTargets > 0
+              ? dailyChallenges.reduce((sum, challenge) => {
+                  if (!challenge.targetReps) return sum;
+                  // Cap each goal's completion at 100%
+                  const goalCompletion = Math.min(100, (challenge.progress / challenge.targetReps) * 100);
+                  // Weight by target reps: (completion% / 100) * targetReps
+                  return sum + (goalCompletion / 100) * challenge.targetReps;
+                }, 0) / totalTargets * 100
+              : 0;
+            const allCompleted = dailyChallenges.every(c => c.isCompleted);
+            
+            // Get progress bar color based on completion
+            const getProgressColor = (percent: number) => {
+              if (percent >= 100) return UI_COLORS.SUCCESS;
+              if (percent >= 75) return UI_COLORS.WARNING;
+              if (percent >= 50) return '#3B82F6'; // Blue
+              if (percent >= 25) return '#8B5CF6'; // Purple
+              return UI_COLORS.PRIMARY;
+            };
+            
+            return (
               <TouchableOpacity
                 style={[styles.dailyGoalsCard, allCompleted && styles.dailyGoalsCardCompleted]}
                 onPress={() => setIsDailyGoalsExpanded(!isDailyGoalsExpanded)}
@@ -505,9 +551,45 @@ const HomeScreen: React.FC = () => {
                   />
                 </View>
               </TouchableOpacity>
-            </View>
-          );
-        })()}
+            );
+          })() : (
+            // No daily challenge set up - show setup prompt
+            <TouchableOpacity
+              style={styles.dailyGoalsCard}
+              onPress={() => navigation.navigate('DailyChallenge')}
+              activeOpacity={0.7}
+            >
+              <View style={styles.dailyGoalsOverallProgress}>
+                <View style={styles.dailyGoalsOverallHeader}>
+                  <View style={styles.dailyGoalsTitleContainer}>
+                    <Ionicons name="trophy-outline" size={22} color={UI_COLORS.PRIMARY} style={styles.trophyIcon} />
+                    <Text style={styles.dailyGoalsTitle}>DAILY GOALS</Text>
+                  </View>
+                  <View style={styles.progressPercentageContainer}>
+                    <Text style={[styles.progressPercentage, { color: UI_COLORS.PRIMARY }]}>
+                      0%
+                    </Text>
+                  </View>
+                </View>
+                <View style={styles.progressBarContainer}>
+                  <View style={[
+                    styles.progressBar, 
+                    { 
+                      width: '2%',
+                      backgroundColor: UI_COLORS.PRIMARY
+                    }
+                  ]} />
+                </View>
+                <View style={styles.setupPromptContainer}>
+                  <Ionicons name="add-circle-outline" size={20} color={UI_COLORS.PRIMARY} />
+                  <Text style={styles.setupPromptText}>
+                    Set up your daily challenge to start tracking your progress
+                  </Text>
+                </View>
+              </View>
+            </TouchableOpacity>
+          )}
+        </View>
 
         {/* Streak Section - Always visible */}
         <View style={styles.streakSection}>
@@ -941,6 +1023,21 @@ const styles = StyleSheet.create({
     paddingTop: 16,
     borderTopWidth: 1,
     borderTopColor: UI_COLORS.LIGHT,
+  },
+  setupPromptContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: UI_COLORS.LIGHT,
+  },
+  setupPromptText: {
+    fontSize: 14,
+    color: UI_COLORS.DARK,
+    flex: 1,
+    opacity: 0.7,
   },
   dailyChallengeItem: {
     marginBottom: 0,

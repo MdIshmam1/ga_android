@@ -13,7 +13,7 @@ import {
   Modal,
   Dimensions,
 } from 'react-native';
-import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../../App';
 import Ionicons from 'react-native-vector-icons/Ionicons';
@@ -25,6 +25,7 @@ import { useAuth } from '../contexts/AuthContext';
 import AddFriendModal from '../components/AddFriendModal';
 import CreateGroupModal from '../components/CreateGroupModal';
 import ChallengeDetailModal from '../components/ChallengeDetailModal';
+import GroupMembersModal from '../components/GroupMembersModal';
 import { supabase } from '../services/supabase';
 import { profileCacheService } from '../services/ProfileCacheService';
 import { FriendsListSkeleton } from '../components/SkeletonLoader';
@@ -37,12 +38,15 @@ interface Friend {
   isOnline: boolean;
   streak: number;
   userId: string;
+  status: 'accepted' | 'pending';
+  isPendingSent: boolean; // true if YOU sent the pending request
 }
 
 interface Group {
   id: string;
   name: string;
   memberCount: number;
+  created_by: string | null;
 }
 
 type FriendsScreenNavigationProp = NativeStackNavigationProp<RootStackParamList>;
@@ -68,6 +72,7 @@ const FriendsScreen: React.FC = () => {
     resigned_by?: string | null;
     created_at?: string;
     deadline?: string | null;
+    created_by?: string; // Who created the challenge
   }>>([]);
   const [allPreviousChallenges, setAllPreviousChallenges] = useState<Array<{
     id: string;
@@ -80,6 +85,7 @@ const FriendsScreen: React.FC = () => {
     resigned_by?: string | null;
     created_at?: string;
     deadline?: string | null;
+    created_by?: string;
   }>>([]);
   const [socialChallengesTab, setSocialChallengesTab] = useState<'active' | 'previous'>('active');
   const [resigningChallengeId, setResigningChallengeId] = useState<string | null>(null);
@@ -94,10 +100,24 @@ const FriendsScreen: React.FC = () => {
     status?: string;
     resigned_by?: string | null;
   }>>(new Map());
+  // Group challenges - keyed by group ID
+  const [groupChallenges, setGroupChallenges] = useState<Map<string, {
+    id: string;
+    mode: 'coop' | 'vs';
+    exerciseName: string;
+    status?: string;
+    resigned_by?: string | null;
+  }>>(new Map());
   const [showChallengeDetailModal, setShowChallengeDetailModal] = useState(false);
   const [selectedChallengeId, setSelectedChallengeId] = useState<string | null>(null);
+  const [selectedChallengeIds, setSelectedChallengeIds] = useState<string[]>([]);
   const [selectedFriendId, setSelectedFriendId] = useState<string | undefined>(undefined);
   const [selectedFriendName, setSelectedFriendName] = useState<string | undefined>(undefined);
+  const [selectedGroupId, setSelectedGroupId] = useState<string | undefined>(undefined);
+  const [selectedGroupName, setSelectedGroupName] = useState<string | undefined>(undefined);
+  const [allChallengesForGrouping, setAllChallengesForGrouping] = useState<any[]>([]);
+  const [showGroupMembersModal, setShowGroupMembersModal] = useState(false);
+  const [selectedGroupForMembers, setSelectedGroupForMembers] = useState<Group | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -141,15 +161,21 @@ const FriendsScreen: React.FC = () => {
   }, [user?.id]); // Only re-run if user ID changes, not on every user object change
 
   // Refresh challenges when screen comes into focus (e.g., returning from ChallengeModeScreen)
-  useFocusEffect(
-    React.useCallback(() => {
+  // Using navigation.addListener for more reliable focus detection in nested navigators
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('focus', async () => {
+      console.log('[FriendsScreen] Focus event received - refreshing challenges');
       if (user?.id && friends.length > 0) {
+        // Check and process expired challenges (backup to cron job)
+        await socialService.checkExpiredChallenges();
+        
         // Refresh challenges when screen comes into focus
         loadActiveChallenges(friends, groups);
       }
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [user?.id]) // Only depend on user ID to avoid infinite loops
-  );
+    });
+
+    return unsubscribe;
+  }, [navigation, user?.id, friends, groups]);
 
   const loadFriendsAndGroups = async (forceRefresh = false) => {
     try {
@@ -341,7 +367,7 @@ const FriendsScreen: React.FC = () => {
             id: challenge.id,
             mode: challenge.mode,
             exerciseName: challenge.exercise?.name || (challenge as any).exercises?.name || 'Unknown',
-            status: challenge.status || 'active',
+            status: progressData.challenge?.status || challenge.status || 'active', // Use fresh status from getChallengeProgress
             targetReps: challenge.target_reps,
             progress: userProgress?.reps_completed || 0,
             participants: progressData.progress.map(p => ({
@@ -351,6 +377,7 @@ const FriendsScreen: React.FC = () => {
             resigned_by: progressData.challenge?.resigned_by || challenge.resigned_by || null,
             created_at: challenge.created_at,
             deadline: challenge.deadline,
+            created_by: progressData.challenge?.created_by || challenge.created_by, // Use fresh created_by
           };
         })
       );
@@ -388,13 +415,40 @@ const FriendsScreen: React.FC = () => {
       const pendingChallenges = await socialService.getPendingChallenges();
       const allChallengesIncludingPending = [...allChallenges, ...pendingChallenges];
       
+      // DEBUG: Log what we got from queries
+      console.log('[loadActiveChallenges] Active challenges from query:', allChallenges.map(c => ({
+        id: c.id,
+        status: c.status,
+        exercise: (c as any).exercises?.name || (c as any).exercise?.name || 'NO_EXERCISE',
+      })));
+      console.log('[loadActiveChallenges] Pending challenges from query:', pendingChallenges.map(c => ({
+        id: c.id,
+        status: c.status,
+      })));
+      
       // For each challenge, check if it involves any of our friends or groups
       for (const challenge of allChallengesIncludingPending) {
         // Get participants for this challenge
         const progressData = await socialService.getChallengeProgress(challenge.id);
         
+        // DEBUG: Log progressData
+        console.log('[loadActiveChallenges] getChallengeProgress for', challenge.id, ':', {
+          challengeStatus: progressData.challenge?.status,
+          originalStatus: challenge.status,
+          exerciseFromProgress: progressData.challenge?.exercise,
+          participantCount: progressData.progress?.length,
+        });
+        
         if (!progressData.challenge || !progressData.progress) {
+          console.log('[loadActiveChallenges] Skipping challenge - no data:', challenge.id);
           continue; // Skip if we can't get challenge data
+        }
+        
+        // Skip group challenges when processing friends - group challenges should only appear on group cards
+        const isGroupChallenge = progressData.challenge?.group_id || (challenge as any).group_id;
+        if (isGroupChallenge) {
+          console.log('[loadActiveChallenges] Skipping group challenge for friend processing:', challenge.id);
+          continue; // Skip group challenges - they're handled separately
         }
         
         // Check if any friend is a participant
@@ -411,28 +465,119 @@ const FriendsScreen: React.FC = () => {
           // 2. OR friend is the creator (challenge friend created with us)
           if (isParticipant || friendIsCreator) {
             // Handle both 'exercise' (singular) and 'exercises' (plural) from Supabase
-            const exercise = (challenge as any).exercise || ((challenge as any).exercises && (challenge as any).exercises[0]) || null;
-            const exerciseName = exercise?.name || 'Unknown';
+            const exerciseFromChallenge = (challenge as any).exercise || (challenge as any).exercises;
+            const exerciseFromProgress = (progressData.challenge as any)?.exercises;
+            const exercise = exerciseFromProgress || exerciseFromChallenge || null;
+            // Handle if exercise is array or object
+            const exerciseObj = Array.isArray(exercise) ? exercise[0] : exercise;
+            const exerciseName = exerciseObj?.name || 'Unknown';
             
-            // Use the challenge status from the challenge object
+            // Use FRESH status from progressData (not stale status from original query)
+            const finalStatus = progressData.challenge?.status || challenge.status;
+            
+            // DEBUG: Log what we're storing
+            console.log('[loadActiveChallenges] Storing for friend', friend.name, ':', {
+              challengeId: challenge.id,
+              finalStatus,
+              progressStatus: progressData.challenge?.status,
+              originalStatus: challenge.status,
+              exerciseName,
+            });
+            
             // 'pending' = waiting for acceptance, 'active' = accepted and active, 'resigned' = resigned
             activeChallengesMap.set(friend.userId, {
               id: challenge.id,
               mode: challenge.mode,
               exerciseName: exerciseName,
-              status: challenge.status, // 'pending', 'active', or 'resigned'
-              resigned_by: challenge.resigned_by || null,
+              status: finalStatus,
+              resigned_by: progressData.challenge?.resigned_by || challenge.resigned_by || null,
             });
           }
         }
         
-        // TODO: Check groups (would need to get group members and check if any are participants)
       }
       
+      // Load group challenges
+      const groupChallengesMap = new Map();
+      for (const group of groupsList) {
+        try {
+          const groupChallenge = await socialService.getActiveGroupChallenge(group.id);
+          if (groupChallenge) {
+            const exerciseFromChallenge = (groupChallenge as any).exercise || (groupChallenge as any).exercises;
+            const exerciseObj = Array.isArray(exerciseFromChallenge) ? exerciseFromChallenge[0] : exerciseFromChallenge;
+            const exerciseName = exerciseObj?.name || 'Unknown';
+            
+            groupChallengesMap.set(group.id, {
+              id: groupChallenge.id,
+              mode: groupChallenge.mode,
+              exerciseName: exerciseName,
+              status: groupChallenge.status,
+              resigned_by: (groupChallenge as any).resigned_by || null,
+            });
+          }
+        } catch (groupErr) {
+          console.error('[loadActiveChallenges] Error loading challenge for group', group.id, ':', groupErr);
+        }
+      }
+      
+      console.log('[loadActiveChallenges] Friend challenges map size:', activeChallengesMap.size);
+      console.log('[loadActiveChallenges] Group challenges map size:', groupChallengesMap.size);
       setActiveChallenges(activeChallengesMap);
+      setGroupChallenges(groupChallengesMap);
+      // Store all challenges for grouping logic
+      setAllChallengesForGrouping(allChallengesIncludingPending);
     } catch (error) {
       console.error('[FriendsScreen] Error loading active challenges:', error);
     }
+  };
+
+  // Find related challenges that were created together
+  const findRelatedChallenges = (challengeId: string, friendId: string): string[] => {
+    console.log('[findRelatedChallenges] Looking for challenge:', challengeId, 'allChallengesForGrouping length:', allChallengesForGrouping.length);
+    
+    // If allChallengesForGrouping is empty, just return the current challenge ID
+    if (allChallengesForGrouping.length === 0) {
+      console.log('[findRelatedChallenges] allChallengesForGrouping is empty, returning single challenge');
+      return [challengeId];
+    }
+    
+    const currentChallenge = allChallengesForGrouping.find(c => c.id === challengeId);
+    if (!currentChallenge) {
+      console.log('[findRelatedChallenges] Challenge not found in allChallengesForGrouping, returning single challenge');
+      return [challengeId];
+    }
+    
+    // Find challenges created together (within 5 seconds, same creator, same participants, same dates)
+    const related = allChallengesForGrouping.filter(c => {
+      // Skip if it's a group challenge
+      if ((c as any).group_id) return false;
+      
+      // Skip if it's the same challenge
+      if (c.id === challengeId) return false;
+      
+      // Must have same creator
+      if (c.created_by !== currentChallenge.created_by) return false;
+      
+      // Must have same start_date and deadline
+      if (c.start_date !== currentChallenge.start_date) return false;
+      if (c.deadline !== currentChallenge.deadline) return false;
+      
+      // Must be created within 5 seconds
+      const timeDiff = Math.abs(
+        new Date(c.created_at).getTime() - new Date(currentChallenge.created_at).getTime()
+      );
+      if (timeDiff >= 5000) return false;
+      
+      return true;
+    });
+    
+    console.log('[findRelatedChallenges] Found', related.length, 'related challenges');
+    
+    // Return current challenge + related challenges (deduplicated)
+    const allIds = [challengeId, ...related.map(c => c.id)];
+    const uniqueIds = Array.from(new Set(allIds));
+    console.log('[findRelatedChallenges] Returning challenge IDs:', uniqueIds);
+    return uniqueIds;
   };
 
   // Render UI (logging removed for cleaner console)
@@ -524,9 +669,7 @@ const FriendsScreen: React.FC = () => {
           </TouchableOpacity>
 
           {isLoading ? (
-            <View style={styles.loadingContainer}>
-              <ActivityIndicator size="large" color={UI_COLORS.PRIMARY} />
-            </View>
+            <FriendsListSkeleton count={5} />
           ) : (
             <>
               {/* Pending Friend Requests */}
@@ -602,45 +745,111 @@ const FriendsScreen: React.FC = () => {
                       <Text style={styles.emptyStateSubtext}>Create a group to challenge friends together</Text>
                     </View>
                   ) : (
-                    filteredGroups.map((group) => (
-                    <View key={group.id} style={styles.groupCard}>
-                      <View style={styles.groupInfo}>
-                        <View style={styles.groupAvatar}>
-                          <Ionicons name="people" size={24} color={UI_COLORS.SECONDARY} />
-                        </View>
-                        <View style={styles.groupDetails}>
-                          <Text style={styles.groupName}>{group.name}</Text>
-                          <Text style={styles.groupMembers}>{group.memberCount} members</Text>
-                        </View>
+                    filteredGroups.map((group) => {
+                      const groupChallenge = groupChallenges.get(group.id);
+                      const isPending = groupChallenge?.status === 'pending';
+                      const isActive = groupChallenge && groupChallenge.status === 'active';
+                      const isResigned = groupChallenge?.status === 'resigned';
+                      const isAdmin = group.created_by === user?.id;
+                      
+                      return (
                         <TouchableOpacity
-                          style={styles.challengeButton}
-                          onPress={async () => {
-                            // Get group member IDs for challenge
-                            try {
-                              await socialService.initialize();
-                              const groupMembers = await socialService.getGroupMembers(group.id);
-                              const participantIds = groupMembers
-                                .filter(m => m.userId !== user?.id)
-                                .map(m => m.userId);
-                              navigation.navigate('ChallengeMode', {
-                                participantIds,
-                                groupId: group.id,
-                              });
-                            } catch (error) {
-                              console.error('[FriendsScreen] Error getting group members:', error);
-                              navigation.navigate('ChallengeMode', {
-                                groupId: group.id,
-                              });
-                            }
+                          key={group.id}
+                          style={styles.groupCard}
+                          onPress={() => {
+                            setSelectedGroupForMembers(group);
+                            setShowGroupMembersModal(true);
                           }}
-                          activeOpacity={0.8}
+                          activeOpacity={0.7}
                         >
-                          <Ionicons name="trophy-outline" size={18} color={UI_COLORS.PRIMARY} />
-                          <Text style={styles.challengeButtonText}>Challenge</Text>
+                          <View style={styles.groupInfo}>
+                            <View style={styles.groupAvatar}>
+                              <Ionicons name="people" size={24} color={UI_COLORS.SECONDARY} />
+                            </View>
+                            <View style={styles.groupDetails}>
+                              <View style={styles.groupNameRow}>
+                                <Text style={styles.groupName}>{group.name}</Text>
+                                {isAdmin && (
+                                  <View style={styles.adminBadge}>
+                                    <Text style={styles.adminBadgeText}>Admin</Text>
+                                  </View>
+                                )}
+                              </View>
+                              <Text style={styles.groupMembers}>{group.memberCount} members</Text>
+                            </View>
+                            <TouchableOpacity
+                              style={[
+                                styles.challengeButton, 
+                                isActive && styles.challengeButtonActive,
+                                isPending && styles.challengeButtonPending,
+                                isResigned && styles.challengeButtonResigned
+                              ]}
+                              onPress={async (e) => {
+                                e.stopPropagation(); // Prevent triggering the group card press
+                                if ((isActive || isPending || isResigned) && groupChallenge) {
+                                  // Show challenge detail modal
+                                  setSelectedChallengeId(groupChallenge.id);
+                                  setSelectedGroupId(group.id);
+                                  setSelectedGroupName(group.name);
+                                  setSelectedFriendId(undefined);
+                                  setSelectedFriendName(undefined);
+                                  setShowChallengeDetailModal(true);
+                                } else {
+                                  // Navigate to create challenge screen
+                                  try {
+                                    await socialService.initialize();
+                                    const groupMembers = await socialService.getGroupMembers(group.id);
+                                    const participantIds = groupMembers
+                                      .filter(m => m.userId !== user?.id)
+                                      .map(m => m.userId);
+                                    navigation.navigate('ChallengeMode', {
+                                      participantIds,
+                                      groupId: group.id,
+                                    });
+                                  } catch (error) {
+                                    console.error('[FriendsScreen] Error getting group members:', error);
+                                    navigation.navigate('ChallengeMode', {
+                                      groupId: group.id,
+                                    });
+                                  }
+                                }
+                              }}
+                              activeOpacity={0.8}
+                            >
+                              <Ionicons 
+                                name={
+                                  isResigned ? "flag-outline" :
+                                  isPending ? "time-outline" : 
+                                  isActive ? "trophy-outline" : 
+                                  "trophy-outline"
+                                } 
+                                size={18} 
+                                color={
+                                  isResigned ? UI_COLORS.DANGER :
+                                  isPending ? UI_COLORS.WARNING :
+                                  isActive ? UI_COLORS.SUCCESS : 
+                                  UI_COLORS.PRIMARY
+                                } 
+                              />
+                              <Text style={[
+                                styles.challengeButtonText, 
+                                isActive && styles.challengeButtonTextActive,
+                                isPending && styles.challengeButtonTextPending,
+                                isResigned && styles.challengeButtonTextResigned
+                              ]}>
+                                {isResigned 
+                                  ? 'Ended'
+                                  : isPending 
+                                    ? 'Pending' 
+                                    : isActive 
+                                      ? 'View Challenge' 
+                                      : 'Challenge'}
+                              </Text>
+                            </TouchableOpacity>
+                          </View>
                         </TouchableOpacity>
-                      </View>
-                    </View>
-                    ))
+                      );
+                    })
                   )}
                 </View>
               )}
@@ -672,92 +881,149 @@ const FriendsScreen: React.FC = () => {
                   </View>
                 ) : (
                   filteredFriends.map((friend) => (
-                    <View key={friend.id} style={styles.friendCard}>
+                    <View key={friend.id} style={[styles.friendCard, friend.status === 'pending' && styles.friendCardPending]}>
                       <View style={styles.friendInfo}>
                         <View style={styles.avatarContainer}>
-                          <View style={[styles.avatar, friend.isOnline && styles.avatarOnline]}>
-                            <Ionicons name="person" size={24} color={UI_COLORS.PRIMARY} />
+                          <View style={[styles.avatar, friend.isOnline && styles.avatarOnline, friend.status === 'pending' && styles.avatarPending]}>
+                            <Ionicons name="person" size={24} color={friend.status === 'pending' ? UI_COLORS.WARNING : UI_COLORS.PRIMARY} />
                           </View>
                           {friend.isOnline && <View style={styles.onlineIndicator} />}
                         </View>
                         <View style={styles.friendDetails}>
-                          <Text style={styles.friendName}>{friend.name}</Text>
-                          <View style={styles.streakContainer}>
-                            <Ionicons name="flame" size={14} color={UI_COLORS.WARNING} />
-                            <Text style={styles.streakText}>{friend.streak} day streak</Text>
+                          <View style={styles.friendNameRow}>
+                            <Text style={[styles.friendName, friend.status === 'pending' && styles.friendNamePending]}>{friend.name}</Text>
+                            {friend.status === 'pending' && (
+                              <View style={styles.pendingBadge}>
+                                <Text style={styles.pendingBadgeText}>Pending</Text>
+                              </View>
+                            )}
                           </View>
+                          {friend.status === 'accepted' ? (
+                            <View style={styles.streakContainer}>
+                              <Ionicons name="flame" size={14} color={UI_COLORS.WARNING} />
+                              <Text style={styles.streakText}>{friend.streak} day streak</Text>
+                            </View>
+                          ) : (
+                            <Text style={styles.pendingSubtext}>
+                              {friend.isPendingSent ? 'Request sent' : 'Wants to be your friend'}
+                            </Text>
+                          )}
                         </View>
-                        {(() => {
-                          const challenge = activeChallenges.get(friend.userId);
-                          const isPending = challenge?.status === 'pending';
-                          const isActive = challenge && challenge.status === 'active';
-                          const isResigned = challenge?.status === 'resigned';
-                          const userResigned = challenge?.resigned_by === user?.id;
-                          const opponentResigned = isResigned && !userResigned;
-                          
-                          return (
+                        {/* Show different buttons based on friend status */}
+                        {friend.status === 'pending' ? (
+                          friend.isPendingSent ? (
+                            // YOU sent the request - show Cancel button
                             <TouchableOpacity
-                              style={[
-                                styles.challengeButton, 
-                                isActive && styles.challengeButtonActive,
-                                isPending && styles.challengeButtonPending,
-                                isResigned && styles.challengeButtonResigned
-                              ]}
-                              onPress={() => {
-                                console.log('[FriendsScreen] Challenge button pressed', { isActive, isPending, isResigned, challenge });
-                                if ((isActive || isPending || isResigned) && challenge) {
-                                  // Show challenge detail modal
-                                  console.log('[FriendsScreen] Opening challenge detail modal', challenge.id);
-                                  setSelectedChallengeId(challenge.id);
-                                  setSelectedFriendId(friend.userId);
-                                  setSelectedFriendName(friend.name);
-                                  setShowChallengeDetailModal(true);
-                                } else {
-                                  // No active challenge - navigate to create challenge screen
-                                  navigation.navigate('ChallengeMode', {
-                                    participantIds: [friend.userId],
-                                    friendId: friend.userId,
-                                  });
-                                }
+                              style={styles.cancelRequestButton}
+                              onPress={async () => {
+                                Alert.alert(
+                                  'Cancel Request',
+                                  `Cancel friend request to ${friend.name}?`,
+                                  [
+                                    { text: 'No', style: 'cancel' },
+                                    {
+                                      text: 'Yes, Cancel',
+                                      style: 'destructive',
+                                      onPress: async () => {
+                                        const result = await socialService.cancelFriendRequest(friend.id);
+                                        if (result.success) {
+                                          loadFriendsAndGroups();
+                                        } else {
+                                          Alert.alert('Error', result.error || 'Failed to cancel request');
+                                        }
+                                      },
+                                    },
+                                  ]
+                                );
                               }}
                               activeOpacity={0.8}
                             >
-                              <Ionicons 
-                                name={
-                                  isResigned ? "flag-outline" :
-                                  isPending ? "mail-outline" : 
-                                  isActive ? "eye-outline" : 
-                                  "trophy-outline"
-                                } 
-                                size={18} 
-                                color={
-                                  isResigned ? (userResigned ? UI_COLORS.DANGER : UI_COLORS.WARNING) :
-                                  isPending ? UI_COLORS.WARNING :
-                                  isActive ? UI_COLORS.SUCCESS : 
-                                  UI_COLORS.PRIMARY
-                                } 
-                              />
-                              <Text style={[
-                                styles.challengeButtonText, 
-                                isActive && styles.challengeButtonTextActive,
-                                isPending && styles.challengeButtonTextPending,
-                                isResigned && styles.challengeButtonTextResigned
-                              ]}>
-                                {isResigned 
-                                  ? (userResigned 
-                                      ? 'Resigned' 
-                                      : challenge?.mode === 'vs' 
-                                        ? 'You Win!' 
-                                        : 'Resigned')
-                                  : isPending 
-                                    ? 'Pending' 
-                                    : isActive 
-                                      ? 'View Challenge' 
-                                      : 'Challenge'}
-                              </Text>
+                              <Ionicons name="close-circle-outline" size={18} color={UI_COLORS.DANGER} />
+                              <Text style={styles.cancelRequestButtonText}>Cancel</Text>
                             </TouchableOpacity>
-                          );
-                        })()}
+                          ) : null /* Received pending requests are shown in separate section */
+                        ) : (
+                          // Accepted friend - show challenge button
+                          (() => {
+                            const challenge = activeChallenges.get(friend.userId);
+                            const isPending = challenge?.status === 'pending';
+                            const isActive = challenge && challenge.status === 'active';
+                            const isResigned = challenge?.status === 'resigned';
+                            const userResigned = challenge?.resigned_by === user?.id;
+                            const opponentResigned = isResigned && !userResigned;
+                            
+                            return (
+                              <TouchableOpacity
+                                style={[
+                                  styles.challengeButton, 
+                                  isActive && styles.challengeButtonActive,
+                                  isPending && styles.challengeButtonPending,
+                                  isResigned && styles.challengeButtonResigned
+                                ]}
+                                onPress={async () => {
+                                  console.log('[FriendsScreen] Challenge button pressed', { isActive, isPending, isResigned, challenge });
+                                  if ((isActive || isPending || isResigned) && challenge) {
+                                    // Find related challenges that were created together
+                                    const relatedChallengeIds = findRelatedChallenges(challenge.id, friend.userId);
+                                    console.log('[FriendsScreen] Found related challenges:', relatedChallengeIds);
+                                    console.log('[FriendsScreen] allChallengesForGrouping length:', allChallengesForGrouping.length);
+                                    
+                                    // Ensure we have at least the current challenge ID
+                                    const challengeIdsToShow = relatedChallengeIds.length > 0 ? relatedChallengeIds : [challenge.id];
+                                    
+                                    // Show challenge detail modal with all related challenges
+                                    setSelectedChallengeIds(challengeIdsToShow);
+                                    setSelectedChallengeId(null); // Clear single ID for backward compatibility
+                                    setSelectedFriendId(friend.userId);
+                                    setSelectedFriendName(friend.name);
+                                    setShowChallengeDetailModal(true);
+                                  } else {
+                                    // No active challenge - navigate to create challenge screen
+                                    navigation.navigate('ChallengeMode', {
+                                      participantIds: [friend.userId],
+                                      friendId: friend.userId,
+                                    });
+                                  }
+                                }}
+                                activeOpacity={0.8}
+                              >
+                                <Ionicons 
+                                  name={
+                                    isResigned ? "flag-outline" :
+                                    isPending ? "trophy-outline" : 
+                                    isActive ? "trophy-outline" : 
+                                    "trophy-outline"
+                                  } 
+                                  size={18} 
+                                  color={
+                                    isResigned ? (userResigned ? UI_COLORS.DANGER : UI_COLORS.WARNING) :
+                                    isPending ? UI_COLORS.WARNING :
+                                    isActive ? UI_COLORS.SUCCESS : 
+                                    UI_COLORS.PRIMARY
+                                  } 
+                                />
+                                <Text style={[
+                                  styles.challengeButtonText, 
+                                  isActive && styles.challengeButtonTextActive,
+                                  isPending && styles.challengeButtonTextPending,
+                                  isResigned && styles.challengeButtonTextResigned
+                                ]}>
+                                  {isResigned 
+                                    ? (userResigned 
+                                        ? 'Resigned' 
+                                        : challenge?.mode === 'vs' 
+                                          ? 'You Win!' 
+                                          : 'Resigned')
+                                    : isPending 
+                                      ? 'Pending' 
+                                      : isActive 
+                                        ? 'View Challenge' 
+                                        : 'Challenge'}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })()
+                        )}
                       </View>
                     </View>
                   ))
@@ -785,7 +1051,7 @@ const FriendsScreen: React.FC = () => {
         visible={showCreateGroupModal}
         onClose={() => setShowCreateGroupModal(false)}
         onGroupCreated={handleGroupCreated}
-        friends={friends}
+        friends={friends.filter(f => f.status === 'accepted')}
       />
 
       {/* Challenge Detail Modal */}
@@ -794,13 +1060,43 @@ const FriendsScreen: React.FC = () => {
         onClose={() => {
           setShowChallengeDetailModal(false);
           setSelectedChallengeId(null);
+          setSelectedChallengeIds([]);
           setSelectedFriendId(undefined);
           setSelectedFriendName(undefined);
+          setSelectedGroupId(undefined);
+          setSelectedGroupName(undefined);
         }}
         challengeId={selectedChallengeId}
+        challengeIds={selectedChallengeIds.length > 0 ? selectedChallengeIds : undefined}
         friendId={selectedFriendId}
         friendName={selectedFriendName}
+        groupId={selectedGroupId}
+        groupName={selectedGroupName}
+        onChallengeUpdate={async () => {
+          // Refresh challenges data after accept/decline/cancel
+          await loadAllActiveChallenges();
+          await loadFriendsAndGroups();
+        }}
       />
+
+      {/* Group Members Modal */}
+      {selectedGroupForMembers && user && (
+        <GroupMembersModal
+          visible={showGroupMembersModal}
+          onClose={() => {
+            setShowGroupMembersModal(false);
+            setSelectedGroupForMembers(null);
+          }}
+          groupId={selectedGroupForMembers.id}
+          groupName={selectedGroupForMembers.name}
+          createdBy={selectedGroupForMembers.created_by}
+          currentUserId={user.id}
+          friends={friends}
+          onMembersChanged={async () => {
+            await loadFriendsAndGroups();
+          }}
+        />
+      )}
 
       {/* Social Challenges Modal */}
       <Modal
@@ -869,8 +1165,8 @@ const FriendsScreen: React.FC = () => {
                 
                 if (challengesToShow.length === 0) {
                   return (
-                    <View style={styles.emptyState}>
-                      <Ionicons name="trophy-outline" size={48} color={UI_COLORS.LIGHT} />
+                    <View style={styles.emptyStateContainer}>
+                      <Ionicons name="trophy-outline" size={48} color={UI_COLORS.DARK} style={styles.emptyIcon} />
                       <Text style={styles.emptyStateText}>
                         {socialChallengesTab === 'active' 
                           ? 'No active challenges\nStart a challenge from the Friends or Group section'
@@ -908,7 +1204,7 @@ const FriendsScreen: React.FC = () => {
                       <View style={styles.challengeHeader}>
                         <View style={styles.challengeInfo}>
                           <Ionicons 
-                            name={isPending ? "mail-outline" : challenge.mode === 'coop' ? "people-outline" : "trophy-outline"} 
+                            name={challenge.mode === 'coop' ? "people-outline" : "trophy-outline"} 
                             size={20} 
                             color={isPending ? UI_COLORS.WARNING : UI_COLORS.PRIMARY} 
                           />
@@ -935,7 +1231,7 @@ const FriendsScreen: React.FC = () => {
                           </Text>
                         </View>
                       )}
-                      {/* Participants row with resign button on right */}
+                      {/* Participants row */}
                       <View style={styles.participantsRow}>
                         {challenge.participants.length > 0 && (
                           <View style={styles.participantsContainer}>
@@ -945,10 +1241,112 @@ const FriendsScreen: React.FC = () => {
                             </Text>
                           </View>
                         )}
+                      </View>
+                      
+                      {/* Action Buttons Row */}
+                      <View style={styles.challengeActionsRow}>
+                        {/* For PENDING challenges: show Accept/Decline or Cancel based on who created it */}
+                        {isPending && (
+                          challenge.created_by && challenge.created_by === user?.id ? (
+                            // User is the CREATOR - show Cancel button
+                            <TouchableOpacity
+                              style={styles.cancelChallengeButton}
+                              onPress={() => {
+                                Alert.alert(
+                                  'Cancel Challenge?',
+                                  'Are you sure you want to cancel this challenge? The other participant will be notified.',
+                                  [
+                                    { text: 'No', style: 'cancel' },
+                                    {
+                                      text: 'Yes, Cancel',
+                                      style: 'destructive',
+                                      onPress: async () => {
+                                        try {
+                                          await socialService.initialize();
+                                          const result = await socialService.cancelChallenge(challenge.id);
+                                          if (result.success) {
+                                            Alert.alert('Success', 'Challenge cancelled');
+                                            await loadAllActiveChallenges();
+                                          } else {
+                                            Alert.alert('Error', result.error || 'Failed to cancel challenge');
+                                          }
+                                        } catch (error: any) {
+                                          Alert.alert('Error', 'Failed to cancel challenge');
+                                        }
+                                      },
+                                    },
+                                  ]
+                                );
+                              }}
+                              activeOpacity={0.7}
+                            >
+                              <Ionicons name="close-circle-outline" size={16} color={UI_COLORS.DANGER} />
+                              <Text style={styles.cancelChallengeButtonText}>Cancel Challenge</Text>
+                            </TouchableOpacity>
+                          ) : (
+                            // User is the RECEIVER - show Accept/Decline buttons
+                            <View style={styles.acceptDeclineButtons}>
+                              <TouchableOpacity
+                                style={styles.acceptChallengeButton}
+                                onPress={async () => {
+                                  try {
+                                    await socialService.initialize();
+                                    const result = await socialService.acceptChallenge(challenge.id);
+                                    if (result.success) {
+                                      Alert.alert('Success', 'Challenge accepted! Let the competition begin!');
+                                      await loadAllActiveChallenges();
+                                    } else {
+                                      Alert.alert('Error', result.error || 'Failed to accept challenge');
+                                    }
+                                  } catch (error: any) {
+                                    Alert.alert('Error', 'Failed to accept challenge');
+                                  }
+                                }}
+                                activeOpacity={0.7}
+                              >
+                                <Ionicons name="checkmark-circle-outline" size={16} color={UI_COLORS.SUCCESS} />
+                                <Text style={styles.acceptChallengeButtonText}>Accept</Text>
+                              </TouchableOpacity>
+                              <TouchableOpacity
+                                style={styles.declineChallengeButton}
+                                onPress={() => {
+                                  Alert.alert(
+                                    'Decline Challenge?',
+                                    'Are you sure you want to decline this challenge?',
+                                    [
+                                      { text: 'No', style: 'cancel' },
+                                      {
+                                        text: 'Yes, Decline',
+                                        style: 'destructive',
+                                        onPress: async () => {
+                                          try {
+                                            await socialService.initialize();
+                                            const result = await socialService.declineChallenge(challenge.id);
+                                            if (result.success) {
+                                              Alert.alert('Declined', 'Challenge declined');
+                                              await loadAllActiveChallenges();
+                                            } else {
+                                              Alert.alert('Error', result.error || 'Failed to decline challenge');
+                                            }
+                                          } catch (error: any) {
+                                            Alert.alert('Error', 'Failed to decline challenge');
+                                          }
+                                        },
+                                      },
+                                    ]
+                                  );
+                                }}
+                                activeOpacity={0.7}
+                              >
+                                <Ionicons name="close-circle-outline" size={16} color={UI_COLORS.DANGER} />
+                                <Text style={styles.declineChallengeButtonText}>Decline</Text>
+                              </TouchableOpacity>
+                            </View>
+                          )
+                        )}
                         
-                        {/* Resign Button - Only show if challenge is pending or active and user hasn't resigned */}
-                        {(challenge.status === 'pending' || challenge.status === 'active') &&
-                         challenge.resigned_by !== user?.id && (
+                        {/* For ACTIVE challenges: show Resign button */}
+                        {challenge.status === 'active' && challenge.resigned_by !== user?.id && (
                           <TouchableOpacity
                             style={styles.resignButtonSmall}
                             onPress={() => {
@@ -976,7 +1374,6 @@ const FriendsScreen: React.FC = () => {
                                         
                                         if (result.success) {
                                           Alert.alert('Success', 'You have resigned from the challenge.');
-                                          // Reload challenges
                                           await loadAllActiveChallenges();
                                         } else {
                                           Alert.alert('Error', result.error || 'Failed to resign from challenge');
@@ -998,7 +1395,10 @@ const FriendsScreen: React.FC = () => {
                             {resigningChallengeId === challenge.id ? (
                               <ActivityIndicator size="small" color={UI_COLORS.DANGER} />
                             ) : (
-                              <Ionicons name="flag-outline" size={16} color={UI_COLORS.DANGER} />
+                              <>
+                                <Ionicons name="flag-outline" size={16} color={UI_COLORS.DANGER} />
+                                <Text style={styles.resignButtonSmallText}>Resign</Text>
+                              </>
                             )}
                           </TouchableOpacity>
                         )}
@@ -1274,8 +1674,72 @@ const styles = StyleSheet.create({
     color: UI_COLORS.DARK,
   },
   resignButtonSmall: {
-    padding: 6,
-    marginLeft: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    padding: 8,
+    paddingHorizontal: 12,
+    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+    borderRadius: 8,
+  },
+  resignButtonSmallText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: UI_COLORS.DANGER,
+  },
+  challengeActionsRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: 8,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(0,0,0,0.05)',
+  },
+  acceptDeclineButtons: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  acceptChallengeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    padding: 8,
+    paddingHorizontal: 12,
+    backgroundColor: 'rgba(34, 197, 94, 0.15)',
+    borderRadius: 8,
+  },
+  acceptChallengeButtonText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: UI_COLORS.SUCCESS,
+  },
+  declineChallengeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    padding: 8,
+    paddingHorizontal: 12,
+    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+    borderRadius: 8,
+  },
+  declineChallengeButtonText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: UI_COLORS.DANGER,
+  },
+  cancelChallengeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    padding: 8,
+    paddingHorizontal: 12,
+    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+    borderRadius: 8,
+  },
+  cancelChallengeButtonText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: UI_COLORS.DANGER,
   },
   resignationBadge: {
     flexDirection: 'row',
@@ -1363,6 +1827,55 @@ const styles = StyleSheet.create({
     color: UI_COLORS.WARNING,
     fontWeight: '500',
   },
+  // Pending friend styles
+  friendCardPending: {
+    backgroundColor: '#FFF9E6',
+    borderWidth: 1,
+    borderColor: UI_COLORS.WARNING + '40',
+  },
+  avatarPending: {
+    borderColor: UI_COLORS.WARNING,
+  },
+  friendNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  friendNamePending: {
+    color: UI_COLORS.DARK,
+  },
+  pendingBadge: {
+    backgroundColor: UI_COLORS.WARNING,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 10,
+  },
+  pendingBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: 'white',
+  },
+  pendingSubtext: {
+    fontSize: 12,
+    color: UI_COLORS.WARNING,
+    fontWeight: '500',
+  },
+  cancelRequestButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: UI_COLORS.DANGER + '15',
+    borderRadius: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    gap: 6,
+    borderWidth: 1,
+    borderColor: UI_COLORS.DANGER + '30',
+  },
+  cancelRequestButtonText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: UI_COLORS.DANGER,
+  },
   groupCard: {
     backgroundColor: 'white',
     borderRadius: 12,
@@ -1393,9 +1906,15 @@ const styles = StyleSheet.create({
   groupDetails: {
     flex: 1,
   },
+  groupNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 4,
+  },
   groupName: {
     fontSize: 16,
     fontWeight: '600',
+    marginRight: 8,
     color: UI_COLORS.DARK,
     marginBottom: 4,
   },
@@ -1403,6 +1922,18 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: UI_COLORS.DARK,
     opacity: 0.6,
+  },
+  adminBadge: {
+    backgroundColor: UI_COLORS.PRIMARY,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  adminBadgeText: {
+    fontSize: 10,
+    fontWeight: 'bold',
+    color: 'white',
+    textTransform: 'uppercase',
   },
   challengeButton: {
     flexDirection: 'row',

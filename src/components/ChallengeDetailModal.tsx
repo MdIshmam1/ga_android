@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -9,70 +9,151 @@ import {
   ActivityIndicator,
   Dimensions,
   Alert,
+  FlatList,
 } from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import { UI_COLORS } from '../utils/constants';
 import { socialService } from '../services/SocialService';
 import { useAuth } from '../contexts/AuthContext';
 
-const { height: screenHeight } = Dimensions.get('window');
+const { height: screenHeight, width: screenWidth } = Dimensions.get('window');
 
 interface ChallengeDetailModalProps {
   visible: boolean;
   onClose: () => void;
-  challengeId: string | null;
+  challengeId?: string | null; // Keep for backward compatibility
+  challengeIds?: string[]; // New: array of challenge IDs for horizontal scrolling
   friendId?: string;
   friendName?: string;
   groupId?: string;
   groupName?: string;
+  onChallengeUpdate?: () => void; // Callback to refresh parent data after actions
 }
 
 const ChallengeDetailModal: React.FC<ChallengeDetailModalProps> = ({
   visible,
   onClose,
   challengeId,
+  challengeIds,
   friendId,
   friendName,
   groupId,
   groupName,
+  onChallengeUpdate,
 }) => {
   const { user } = useAuth();
   const [loading, setLoading] = useState(true);
-  const [challenge, setChallenge] = useState<any>(null);
-  const [progress, setProgress] = useState<Array<{
-    user_id: string;
-    username: string | null;
-    reps_completed: number;
-    status: 'in_progress' | 'completed' | 'failed';
+  const [actionLoading, setActionLoading] = useState<{ [key: string]: boolean }>({});
+  const [challenges, setChallenges] = useState<Array<{
+    challenge: any;
+    progress: Array<{
+      user_id: string;
+      username: string | null;
+      reps_completed: number;
+      status: 'in_progress' | 'completed' | 'failed';
+    }>;
+    currentUserProgress: {
+      reps_completed: number;
+      status: string;
+    } | null;
+    otherUserProgress: {
+      user_id: string;
+      username: string | null;
+      reps_completed: number;
+      status: string;
+    } | null;
   }>>([]);
-  const [currentUserProgress, setCurrentUserProgress] = useState<{
-    reps_completed: number;
-    status: string;
-  } | null>(null);
-  const [otherUserProgress, setOtherUserProgress] = useState<{
-    user_id: string;
-    username: string | null;
-    reps_completed: number;
-    status: string;
-  } | null>(null);
+  const [currentPageIndex, setCurrentPageIndex] = useState(0);
+  const flatListRef = useRef<FlatList>(null);
+
+  // Convert challengeId (backward compatibility) or use challengeIds array
+  const challengeIdsArray = challengeIds || (challengeId ? [challengeId] : []);
 
   useEffect(() => {
-    console.log('[ChallengeDetailModal] useEffect triggered', { visible, challengeId });
-    if (visible && challengeId) {
-      loadChallengeDetails();
+    if (visible) {
+      if (challengeIdsArray.length > 0) {
+        loadAllChallengeDetails();
+      } else {
+        // Reset loading state if no challenges
+        setLoading(false);
+      }
     } else {
       // Reset state when modal closes
-      setChallenge(null);
-      setProgress([]);
-      setCurrentUserProgress(null);
-      setOtherUserProgress(null);
+      setChallenges([]);
+      setCurrentPageIndex(0);
     }
-  }, [visible, challengeId]);
+  }, [visible, challengeIdsArray.join(',')]);
 
-  const loadChallengeDetails = async () => {
-    if (!challengeId) return;
+  const loadAllChallengeDetails = async () => {
+    if (challengeIdsArray.length === 0) return;
     
     setLoading(true);
+    try {
+      if (user?.id) {
+        await socialService.initialize(user.id);
+      }
+
+      // Remove duplicate challenge IDs
+      const uniqueChallengeIds = Array.from(new Set(challengeIdsArray));
+
+      const challengesData = await Promise.all(
+        uniqueChallengeIds.map(async (id) => {
+          const { challenge: challengeData, progress: progressData } = await socialService.getChallengeProgress(id);
+          
+          if (!challengeData) return null;
+
+          // Find current user's progress
+          const currentProgress = progressData.find(p => p.user_id === user?.id);
+          const currentUserProgress = currentProgress ? {
+            reps_completed: currentProgress.reps_completed,
+            status: currentProgress.status,
+          } : null;
+
+          // Find other user's progress (friend or first other participant)
+          let otherUserProgress = null;
+          if (friendId) {
+            const friendProgress = progressData.find(p => p.user_id === friendId);
+            if (friendProgress) {
+              otherUserProgress = friendProgress;
+            }
+          } else if (progressData.length > 0) {
+            // For groups or if no specific friend, show first other participant
+            const otherProgress = progressData.find(p => p.user_id !== user?.id);
+            if (otherProgress) {
+              otherUserProgress = otherProgress;
+            }
+          }
+
+          return {
+            challenge: challengeData,
+            progress: progressData,
+            currentUserProgress,
+            otherUserProgress,
+          };
+        })
+      );
+
+      // Filter out nulls and ensure no duplicate challenge IDs
+      const validChallenges = challengesData.filter(c => c !== null) as typeof challenges;
+      const seenIds = new Set<string>();
+      const uniqueChallenges = validChallenges.filter(c => {
+        if (seenIds.has(c.challenge.id)) {
+          return false;
+        }
+        seenIds.add(c.challenge.id);
+        return true;
+      });
+
+      setChallenges(uniqueChallenges);
+    } catch (error) {
+      console.error('[ChallengeDetailModal] Error loading challenge details:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadChallengeDetails = async (challengeId: string) => {
+    // Reload a specific challenge after action
     try {
       if (user?.id) {
         await socialService.initialize(user.id);
@@ -81,36 +162,41 @@ const ChallengeDetailModal: React.FC<ChallengeDetailModalProps> = ({
       const { challenge: challengeData, progress: progressData } = await socialService.getChallengeProgress(challengeId);
       
       if (challengeData) {
-        setChallenge(challengeData);
-        setProgress(progressData);
-
         // Find current user's progress
         const currentProgress = progressData.find(p => p.user_id === user?.id);
-        if (currentProgress) {
-          setCurrentUserProgress({
-            reps_completed: currentProgress.reps_completed,
-            status: currentProgress.status,
-          });
-        }
+        const currentUserProgress = currentProgress ? {
+          reps_completed: currentProgress.reps_completed,
+          status: currentProgress.status,
+        } : null;
 
-        // Find other user's progress (friend or first other participant)
+        // Find other user's progress
+        let otherUserProgress = null;
         if (friendId) {
           const friendProgress = progressData.find(p => p.user_id === friendId);
           if (friendProgress) {
-            setOtherUserProgress(friendProgress);
+            otherUserProgress = friendProgress;
           }
         } else if (progressData.length > 0) {
-          // For groups or if no specific friend, show first other participant
           const otherProgress = progressData.find(p => p.user_id !== user?.id);
           if (otherProgress) {
-            setOtherUserProgress(otherProgress);
+            otherUserProgress = otherProgress;
           }
         }
+
+        // Update the specific challenge in the array
+        setChallenges(prev => prev.map(c => 
+          c.challenge.id === challengeId 
+            ? {
+                challenge: challengeData,
+                progress: progressData,
+                currentUserProgress,
+                otherUserProgress,
+              }
+            : c
+        ));
       }
     } catch (error) {
-      console.error('[ChallengeDetailModal] Error loading challenge details:', error);
-    } finally {
-      setLoading(false);
+      console.error('[ChallengeDetailModal] Error reloading challenge details:', error);
     }
   };
 
@@ -142,12 +228,467 @@ const ChallengeDetailModal: React.FC<ChallengeDetailModalProps> = ({
     return null;
   }
 
-  // Handle both 'exercise' (singular) and 'exercises' (plural) from Supabase
-  const exercise = (challenge as any)?.exercise || ((challenge as any)?.exercises && (challenge as any)?.exercises[0]) || null;
-  const exerciseName = exercise?.name || 'Unknown Exercise';
-  const challengeMode = challenge?.mode || 'vs';
-  const targetReps = challenge?.target_reps;
-  const isVS = challengeMode === 'vs';
+  const handleScroll = (event: any) => {
+    const contentOffsetX = event.nativeEvent.contentOffset.x;
+    const pageIndex = Math.round(contentOffsetX / (screenWidth * 0.9));
+    setCurrentPageIndex(pageIndex);
+  };
+
+  const renderChallengeCard = ({ item, index }: { item: typeof challenges[0]; index: number }) => {
+    const { challenge, progress, currentUserProgress, otherUserProgress } = item;
+    
+    // Handle both 'exercise' (singular) and 'exercises' (plural) from Supabase
+    const exerciseData = (challenge as any)?.exercises;
+    const exercise = (challenge as any)?.exercise || 
+      (Array.isArray(exerciseData) ? exerciseData[0] : exerciseData) || 
+      null;
+    const exerciseName = exercise?.name || 'Unknown Exercise';
+    const challengeMode = challenge?.mode || 'vs';
+    const targetReps = challenge?.target_reps;
+    const isVS = challengeMode === 'vs';
+    const challengeId = challenge.id;
+    const isLoadingAction = actionLoading[challengeId] || false;
+
+    return (
+      <View style={{ width: screenWidth * 0.9 }}>
+        <ScrollView 
+          style={styles.challengeCardScroll}
+          contentContainerStyle={styles.challengeCardContent}
+          showsVerticalScrollIndicator={true}
+        >
+        {/* Challenge Info Card */}
+        <View style={styles.challengeInfoCard}>
+          <View style={styles.challengeInfoHeader}>
+            <Ionicons
+              name={isVS ? "trophy-outline" : "people-outline"}
+              size={32}
+              color={UI_COLORS.PRIMARY}
+            />
+            <View style={styles.challengeInfoText}>
+              <Text style={styles.challengeMode}>
+                {isVS ? 'VS Mode' : 'Co-op Mode'}
+              </Text>
+              <Text style={styles.challengeExercise}>Exercise: {exerciseName}</Text>
+            </View>
+          </View>
+          
+          {targetReps && (
+            <View style={styles.targetRepsContainer}>
+              <Text style={styles.targetRepsLabel}>Target Reps:</Text>
+              <Text style={styles.targetRepsValue}>{targetReps}</Text>
+            </View>
+          )}
+
+          {/* Challenge Date/Time Info */}
+          <View style={styles.dateTimeInfoContainer}>
+            {challenge.start_date && (
+              <View style={styles.dateTimeRow}>
+                <Ionicons name="play-circle-outline" size={16} color={UI_COLORS.PRIMARY} />
+                <Text style={styles.dateTimeLabel}>Starts: </Text>
+                <Text style={styles.dateTimeText}>{formatDateTime(challenge.start_date)}</Text>
+              </View>
+            )}
+            {challenge.deadline && (
+              <View style={styles.dateTimeRow}>
+                <Ionicons name="stop-circle-outline" size={16} color={UI_COLORS.DANGER} />
+                <Text style={styles.dateTimeLabel}>Ends: </Text>
+                <Text style={styles.dateTimeText}>{formatDeadline(challenge.deadline)}</Text>
+              </View>
+            )}
+            {challenge.is_recurring && (
+              <View style={styles.recurringBadge}>
+                <Ionicons name="repeat-outline" size={16} color={UI_COLORS.PRIMARY} />
+                <Text style={styles.recurringText}>Recurring Challenge</Text>
+              </View>
+            )}
+          </View>
+        </View>
+
+        {/* Participants Section */}
+        <View style={styles.participantsSection}>
+          <Text style={styles.sectionTitle}>
+            Participants {groupId && `(${progress.length})`}
+          </Text>
+          
+          {/* Acceptance Status for Pending Group Challenges */}
+          {challenge?.status === 'pending' && groupId && progress.length > 0 && (
+            <View style={styles.acceptanceStatusContainer}>
+              <Ionicons name="people-outline" size={18} color={UI_COLORS.WARNING} />
+              <Text style={styles.acceptanceStatusText}>
+                Waiting for responses...
+              </Text>
+            </View>
+          )}
+
+          {/* For group challenges: Show all participants sorted by reps (leaderboard style) */}
+          {groupId ? (
+            <>
+              {progress
+                .sort((a, b) => b.reps_completed - a.reps_completed)
+                .map((participant, pIndex) => {
+                  const isCurrentUser = participant.user_id === user?.id;
+                  const isLeader = pIndex === 0 && participant.reps_completed > 0 && isVS;
+                  
+                  return (
+                    <View key={participant.user_id} style={[
+                      styles.participantCard,
+                      isCurrentUser && styles.currentUserCard
+                    ]}>
+                      <View style={styles.participantHeader}>
+                        <View style={styles.participantInfo}>
+                          {isVS && (
+                            <View style={styles.rankBadge}>
+                              <Text style={styles.rankText}>#{pIndex + 1}</Text>
+                            </View>
+                          )}
+                          <Ionicons 
+                            name="person-circle" 
+                            size={32} 
+                            color={isCurrentUser ? UI_COLORS.PRIMARY : isLeader ? UI_COLORS.WARNING : '#666'} 
+                          />
+                          <View style={styles.participantDetails}>
+                            <Text style={[styles.participantName, isCurrentUser && styles.currentUserName]}>
+                              {isCurrentUser ? 'You' : (participant.username || 'Participant')}
+                              {isLeader && ' 👑'}
+                            </Text>
+                            <Text style={styles.participantStatus}>
+                              {participant.status === 'completed' ? '✓ Completed' :
+                               participant.status === 'failed' ? '✗ Failed' :
+                               'In Progress'}
+                            </Text>
+                          </View>
+                        </View>
+                        <View style={styles.repCountContainer}>
+                          <Text style={[styles.repCount, isCurrentUser && { color: UI_COLORS.PRIMARY }]}>
+                            {participant.reps_completed}
+                          </Text>
+                          <Text style={styles.repLabel}>reps</Text>
+                        </View>
+                      </View>
+                      {targetReps && (
+                        <View style={styles.progressBarContainer}>
+                          <View
+                            style={[
+                              styles.progressBar,
+                              {
+                                width: `${getProgressPercent(participant.reps_completed, targetReps)}%`,
+                                backgroundColor: isCurrentUser ? UI_COLORS.PRIMARY : isLeader ? UI_COLORS.WARNING : UI_COLORS.SUCCESS,
+                              },
+                            ]}
+                          />
+                        </View>
+                      )}
+                    </View>
+                  );
+                })}
+            </>
+          ) : (
+            <>
+              {/* Current User */}
+              {currentUserProgress && (
+                <View style={styles.participantCard}>
+                  <View style={styles.participantHeader}>
+                    <View style={styles.participantInfo}>
+                      <Ionicons name="person-circle" size={32} color={UI_COLORS.PRIMARY} />
+                      <View style={styles.participantDetails}>
+                        <Text style={styles.participantName}>
+                          {user?.username || user?.email?.split('@')[0] || 'You'}
+                        </Text>
+                        <Text style={styles.participantStatus}>
+                          {currentUserProgress.status === 'completed' ? '✓ Completed' :
+                           currentUserProgress.status === 'failed' ? '✗ Failed' :
+                           'In Progress'}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={styles.repCountContainer}>
+                      <Text style={styles.repCount}>
+                        {currentUserProgress.reps_completed}
+                      </Text>
+                      <Text style={styles.repLabel}>reps</Text>
+                    </View>
+                  </View>
+                  {targetReps && (
+                    <View style={styles.progressBarContainer}>
+                      <View
+                        style={[
+                          styles.progressBar,
+                          {
+                            width: `${getProgressPercent(currentUserProgress.reps_completed, targetReps)}%`,
+                          },
+                        ]}
+                      />
+                    </View>
+                  )}
+                </View>
+              )}
+
+              {/* Other User (Friend) */}
+              {otherUserProgress && (
+                <View style={styles.participantCard}>
+                  <View style={styles.participantHeader}>
+                    <View style={styles.participantInfo}>
+                      <Ionicons name="person-circle" size={32} color={UI_COLORS.SUCCESS} />
+                      <View style={styles.participantDetails}>
+                        <Text style={styles.participantName}>
+                          {otherUserProgress.username || friendName || 'Participant'}
+                        </Text>
+                        <Text style={styles.participantStatus}>
+                          {otherUserProgress.status === 'completed' ? '✓ Completed' :
+                           otherUserProgress.status === 'failed' ? '✗ Failed' :
+                           'In Progress'}
+                        </Text>
+                      </View>
+                    </View>
+                    <View style={styles.repCountContainer}>
+                      <Text style={styles.repCount}>
+                        {otherUserProgress.reps_completed}
+                      </Text>
+                      <Text style={styles.repLabel}>reps</Text>
+                    </View>
+                  </View>
+                  {targetReps && (
+                    <View style={styles.progressBarContainer}>
+                      <View
+                        style={[
+                          styles.progressBar,
+                          {
+                            width: `${getProgressPercent(otherUserProgress.reps_completed, targetReps)}%`,
+                            backgroundColor: UI_COLORS.SUCCESS,
+                          },
+                        ]}
+                      />
+                    </View>
+                  )}
+                </View>
+              )}
+            </>
+          )}
+        </View>
+
+        {/* Challenge Status Indicator */}
+        {challenge?.status === 'pending' ? (
+          <View style={styles.pendingStatusCard}>
+            <Ionicons name="time-outline" size={24} color={UI_COLORS.WARNING} />
+            <Text style={styles.pendingStatusText}>
+              {groupId 
+                ? `Pending - Waiting for ${challengeMode === 'coop' ? 'all members' : '50%+ members'} to accept`
+                : 'Pending'}
+            </Text>
+          </View>
+        ) : challenge?.status === 'completed' && isVS ? (
+          <View style={[styles.winnerCard, !challenge.winner_id && styles.tieCard]}>
+            <Ionicons
+              name={challenge.winner_id ? "trophy" : "ribbon-outline"}
+              size={24}
+              color={
+                challenge.winner_id === user?.id
+                  ? UI_COLORS.PRIMARY
+                  : challenge.winner_id
+                  ? UI_COLORS.SUCCESS
+                  : '#999'
+              }
+            />
+            <Text style={styles.winnerText}>
+              {!challenge.winner_id 
+                ? "It's a tie - No winner!" 
+                : challenge.winner_id === user?.id
+                  ? '🎉 You won!'
+                  : `${progress.find(p => p.user_id === challenge.winner_id)?.username || 'Opponent'} won!`}
+            </Text>
+          </View>
+        ) : isVS && progress.length > 0 && (
+          (() => {
+            const sortedProgress = [...progress].sort((a, b) => b.reps_completed - a.reps_completed);
+            const leader = sortedProgress[0];
+            const isCurrentUserLeading = leader?.user_id === user?.id;
+            const topReps = leader?.reps_completed || 0;
+            const tiedForFirst = sortedProgress.filter(p => p.reps_completed === topReps).length > 1;
+            
+            return (
+              <View style={styles.winnerCard}>
+                <Ionicons
+                  name="trophy"
+                  size={24}
+                  color={
+                    tiedForFirst ? '#999' :
+                    isCurrentUserLeading ? UI_COLORS.PRIMARY : UI_COLORS.SUCCESS
+                  }
+                />
+                <Text style={styles.winnerText}>
+                  {tiedForFirst && topReps > 0
+                    ? `It's a tie at ${topReps} reps!`
+                    : topReps === 0
+                    ? 'No reps recorded yet'
+                    : isCurrentUserLeading
+                    ? 'You are leading!'
+                    : `${leader?.username || 'Someone'} is leading!`}
+                </Text>
+              </View>
+            );
+          })()
+        )}
+        
+        {/* Action Buttons for Pending Challenges */}
+        {challenge?.status === 'pending' && (
+          <View style={styles.actionButtonsContainer}>
+            {challenge.created_by === user?.id ? (
+              <TouchableOpacity
+                style={styles.cancelInviteButton}
+                onPress={() => {
+                  Alert.alert(
+                    'Cancel Challenge Invite?',
+                    'Are you sure you want to cancel this challenge? The other participant will be notified.',
+                    [
+                      { text: 'No', style: 'cancel' },
+                      {
+                        text: 'Yes, Cancel',
+                        style: 'destructive',
+                        onPress: async () => {
+                          setActionLoading(prev => ({ ...prev, [challengeId]: true }));
+                          try {
+                            await socialService.initialize();
+                            const result = await socialService.cancelChallenge(challengeId);
+                            if (result.success) {
+                              Alert.alert('Success', 'Challenge invite cancelled');
+                              onChallengeUpdate?.();
+                              onClose();
+                            } else {
+                              Alert.alert('Error', result.error || 'Failed to cancel challenge');
+                            }
+                          } catch (error: any) {
+                            Alert.alert('Error', 'Failed to cancel challenge');
+                          } finally {
+                            setActionLoading(prev => ({ ...prev, [challengeId]: false }));
+                          }
+                        },
+                      },
+                    ]
+                  );
+                }}
+                disabled={isLoadingAction}
+                activeOpacity={0.7}
+              >
+                {isLoadingAction ? (
+                  <ActivityIndicator size="small" color={UI_COLORS.DANGER} />
+                ) : (
+                  <>
+                    <Ionicons name="close-circle-outline" size={20} color={UI_COLORS.DANGER} />
+                    <Text style={styles.cancelInviteButtonText}>Cancel Challenge Invite</Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            ) : (
+              <View style={styles.acceptDeclineContainer}>
+                <TouchableOpacity
+                  style={styles.acceptButton}
+                  onPress={async () => {
+                    setActionLoading(prev => ({ ...prev, [challengeId]: true }));
+                    try {
+                      await socialService.initialize();
+                      const result = await socialService.acceptChallenge(challengeId);
+                      if (result.success) {
+                        Alert.alert('Success', 'Challenge accepted! Let the competition begin!');
+                        onChallengeUpdate?.();
+                        await loadChallengeDetails(challengeId);
+                      } else {
+                        Alert.alert('Error', result.error || 'Failed to accept challenge');
+                      }
+                    } catch (error: any) {
+                      Alert.alert('Error', 'Failed to accept challenge');
+                    } finally {
+                      setActionLoading(prev => ({ ...prev, [challengeId]: false }));
+                    }
+                  }}
+                  disabled={isLoadingAction}
+                  activeOpacity={0.7}
+                >
+                  {isLoadingAction ? (
+                    <ActivityIndicator size="small" color="white" />
+                  ) : (
+                    <>
+                      <Ionicons name="checkmark-circle-outline" size={20} color="white" />
+                      <Text style={styles.acceptButtonText}>Accept</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.declineButton}
+                  onPress={() => {
+                    Alert.alert(
+                      'Decline Challenge?',
+                      'Are you sure you want to decline this challenge?',
+                      [
+                        { text: 'No', style: 'cancel' },
+                        {
+                          text: 'Yes, Decline',
+                          style: 'destructive',
+                          onPress: async () => {
+                            setActionLoading(prev => ({ ...prev, [challengeId]: true }));
+                            try {
+                              await socialService.initialize();
+                              const result = await socialService.declineChallenge(challengeId);
+                              if (result.success) {
+                                Alert.alert('Declined', 'Challenge declined');
+                                onChallengeUpdate?.();
+                                onClose();
+                              } else {
+                                Alert.alert('Error', result.error || 'Failed to decline challenge');
+                              }
+                            } catch (error: any) {
+                              Alert.alert('Error', 'Failed to decline challenge');
+                            } finally {
+                              setActionLoading(prev => ({ ...prev, [challengeId]: false }));
+                            }
+                          },
+                        },
+                      ]
+                    );
+                  }}
+                  disabled={isLoadingAction}
+                  activeOpacity={0.7}
+                >
+                  <Ionicons name="close-circle-outline" size={20} color={UI_COLORS.DANGER} />
+                  <Text style={styles.declineButtonText}>Decline</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        )}
+
+        {/* Resignation Status Messages */}
+        {challenge?.status === 'resigned' && (
+          <View style={styles.resignationStatusCard}>
+            <Ionicons 
+              name="flag" 
+              size={24} 
+              color={challenge.resigned_by === user?.id ? UI_COLORS.DANGER : UI_COLORS.WARNING} 
+            />
+            <View style={styles.resignationStatusText}>
+              {challenge.resigned_by === user?.id ? (
+                <Text style={styles.resignationStatusTitle}>You Resigned</Text>
+              ) : challenge.mode === 'vs' ? (
+                <>
+                  <Text style={styles.resignationStatusTitle}>Opponent Resigned - You Win!</Text>
+                  <Text style={styles.resignationStatusSubtitle}>
+                    {otherUserProgress?.username || 'Your opponent'} resigned from this challenge.
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Text style={styles.resignationStatusTitle}>Challenge Resigned</Text>
+                  <Text style={styles.resignationStatusSubtitle}>
+                    A participant resigned from this challenge.
+                  </Text>
+                </>
+              )}
+            </View>
+          </View>
+        )}
+      </ScrollView>
+      </View>
+    );
+  };
 
   return (
     <Modal
@@ -171,7 +712,7 @@ const ChallengeDetailModal: React.FC<ChallengeDetailModalProps> = ({
             <Ionicons name="close" size={24} color={UI_COLORS.DARK} />
           </TouchableOpacity>
 
-          {!challengeId ? (
+          {challengeIdsArray.length === 0 ? (
             <View style={styles.errorContainer}>
               <Ionicons name="alert-circle-outline" size={48} color={UI_COLORS.DARK} />
               <Text style={styles.errorText}>No challenge selected</Text>
@@ -179,244 +720,44 @@ const ChallengeDetailModal: React.FC<ChallengeDetailModalProps> = ({
           ) : loading ? (
             <View style={styles.loadingContainer}>
               <ActivityIndicator size="large" color={UI_COLORS.PRIMARY} />
-              <Text style={styles.loadingText}>Loading challenge...</Text>
+              <Text style={styles.loadingText}>Loading challenge{challengeIdsArray.length > 1 ? 's' : ''}...</Text>
             </View>
-          ) : !challenge ? (
+          ) : challenges.length === 0 ? (
             <View style={styles.errorContainer}>
               <Ionicons name="alert-circle-outline" size={48} color={UI_COLORS.DARK} />
               <Text style={styles.errorText}>Challenge not found</Text>
             </View>
           ) : (
-            <View style={styles.content}>
-              {/* Challenge Info Card */}
-              <View style={styles.challengeInfoCard}>
-                <View style={styles.challengeInfoHeader}>
-                  <Ionicons
-                    name={isVS ? "trophy-outline" : "people-outline"}
-                    size={32}
-                    color={UI_COLORS.PRIMARY}
-                  />
-                  <View style={styles.challengeInfoText}>
-                    <Text style={styles.challengeMode}>
-                      {isVS ? 'VS Mode' : 'Co-op Mode'}
-                    </Text>
-                    <Text style={styles.challengeExercise}>Exercise: {exerciseName}</Text>
-                  </View>
-                </View>
-                
-                {targetReps && (
-                  <View style={styles.targetRepsContainer}>
-                    <Text style={styles.targetRepsLabel}>Target Reps:</Text>
-                    <Text style={styles.targetRepsValue}>{targetReps}</Text>
-                  </View>
-                )}
-
-                {/* Challenge Date/Time Info */}
-                <View style={styles.dateTimeInfoContainer}>
-                  {challenge.start_date && (
-                    <View style={styles.dateTimeRow}>
-                      <Ionicons name="play-circle-outline" size={16} color={UI_COLORS.PRIMARY} />
-                      <Text style={styles.dateTimeLabel}>Starts: </Text>
-                      <Text style={styles.dateTimeText}>{formatDateTime(challenge.start_date)}</Text>
-                    </View>
-                  )}
-                  {challenge.deadline && (
-                    <View style={styles.dateTimeRow}>
-                      <Ionicons name="stop-circle-outline" size={16} color={UI_COLORS.DANGER} />
-                      <Text style={styles.dateTimeLabel}>Ends: </Text>
-                      <Text style={styles.dateTimeText}>{formatDeadline(challenge.deadline)}</Text>
-                    </View>
-                  )}
-                  {challenge.is_recurring && (
-                    <View style={styles.recurringBadge}>
-                      <Ionicons name="repeat-outline" size={16} color={UI_COLORS.PRIMARY} />
-                      <Text style={styles.recurringText}>Recurring Challenge</Text>
-                    </View>
-                  )}
-                </View>
-              </View>
-
-              {/* Participants Section */}
-              <View style={styles.participantsSection}>
-                <Text style={styles.sectionTitle}>Participants</Text>
-
-                {/* Current User */}
-                {currentUserProgress && (
-                  <View style={styles.participantCard}>
-                    <View style={styles.participantHeader}>
-                      <View style={styles.participantInfo}>
-                        <Ionicons name="person-circle" size={32} color={UI_COLORS.PRIMARY} />
-                        <View style={styles.participantDetails}>
-                          <Text style={styles.participantName}>
-                            {user?.username || user?.email?.split('@')[0] || 'You'}
-                          </Text>
-                          <Text style={styles.participantStatus}>
-                            {currentUserProgress.status === 'completed' ? '✓ Completed' :
-                             currentUserProgress.status === 'failed' ? '✗ Failed' :
-                             'In Progress'}
-                          </Text>
-                        </View>
-                      </View>
-                      <View style={styles.repCountContainer}>
-                        <Text style={styles.repCount}>
-                          {currentUserProgress.reps_completed}
-                        </Text>
-                        <Text style={styles.repLabel}>reps</Text>
-                      </View>
-                    </View>
-                    {targetReps && (
-                      <View style={styles.progressBarContainer}>
-                        <View
-                          style={[
-                            styles.progressBar,
-                            {
-                              width: `${getProgressPercent(currentUserProgress.reps_completed, targetReps)}%`,
-                            },
-                          ]}
-                        />
-                      </View>
-                    )}
-                  </View>
-                )}
-
-                {/* Other User (Friend or Group Member) */}
-                {otherUserProgress && (
-                  <View style={styles.participantCard}>
-                    <View style={styles.participantHeader}>
-                      <View style={styles.participantInfo}>
-                        <Ionicons name="person-circle" size={32} color={UI_COLORS.SUCCESS} />
-                        <View style={styles.participantDetails}>
-                          <Text style={styles.participantName}>
-                            {otherUserProgress.username || friendName || groupName || 'Participant'}
-                          </Text>
-                          <Text style={styles.participantStatus}>
-                            {otherUserProgress.status === 'completed' ? '✓ Completed' :
-                             otherUserProgress.status === 'failed' ? '✗ Failed' :
-                             'In Progress'}
-                          </Text>
-                        </View>
-                      </View>
-                      <View style={styles.repCountContainer}>
-                        <Text style={styles.repCount}>
-                          {otherUserProgress.reps_completed}
-                        </Text>
-                        <Text style={styles.repLabel}>reps</Text>
-                      </View>
-                    </View>
-                    {targetReps && (
-                      <View style={styles.progressBarContainer}>
-                        <View
-                          style={[
-                            styles.progressBar,
-                            {
-                              width: `${getProgressPercent(otherUserProgress.reps_completed, targetReps)}%`,
-                              backgroundColor: UI_COLORS.SUCCESS,
-                            },
-                          ]}
-                        />
-                      </View>
-                    )}
-                  </View>
-                )}
-
-                {/* Show all participants if it's a group challenge */}
-                {!friendId && !groupId && progress.length > 2 && (
-                  <>
-                    {progress
-                      .filter(p => p.user_id !== user?.id && p.user_id !== otherUserProgress?.user_id)
-                      .map((participant) => (
-                        <View key={participant.user_id} style={styles.participantCard}>
-                          <View style={styles.participantHeader}>
-                            <View style={styles.participantInfo}>
-                              <Ionicons name="person-circle" size={32} color="#999" />
-                              <View style={styles.participantDetails}>
-                                <Text style={styles.participantName}>
-                                  {participant.username || 'Participant'}
-                                </Text>
-                                <Text style={styles.participantStatus}>
-                                  {participant.status === 'completed' ? '✓ Completed' :
-                                   participant.status === 'failed' ? '✗ Failed' :
-                                   'In Progress'}
-                                </Text>
-                              </View>
-                            </View>
-                            <View style={styles.repCountContainer}>
-                              <Text style={styles.repCount}>
-                                {participant.reps_completed}
-                              </Text>
-                              <Text style={styles.repLabel}>reps</Text>
-                            </View>
-                          </View>
-                          {targetReps && (
-                            <View style={styles.progressBarContainer}>
-                              <View
-                                style={[
-                                  styles.progressBar,
-                                  {
-                                    width: `${getProgressPercent(participant.reps_completed, targetReps)}%`,
-                                    backgroundColor: '#999',
-                                  },
-                                ]}
-                              />
-                            </View>
-                          )}
-                        </View>
-                      ))}
-                  </>
-                )}
-              </View>
-
-              {/* VS Mode Winner Indicator */}
-              {isVS && currentUserProgress && otherUserProgress && (
-                <View style={styles.winnerCard}>
-                  <Ionicons
-                    name="trophy"
-                    size={24}
-                    color={
-                      currentUserProgress.reps_completed > otherUserProgress.reps_completed
-                        ? UI_COLORS.PRIMARY
-                        : currentUserProgress.reps_completed < otherUserProgress.reps_completed
-                        ? UI_COLORS.SUCCESS
-                        : '#999'
-                    }
-                  />
-                  <Text style={styles.winnerText}>
-                    {currentUserProgress.reps_completed > otherUserProgress.reps_completed
-                      ? 'You are winning!'
-                      : currentUserProgress.reps_completed < otherUserProgress.reps_completed
-                      ? `${otherUserProgress.username || 'Opponent'} is winning!`
-                      : "It's a tie!"}
-                  </Text>
-                </View>
-              )}
-
-              {/* Resignation Status Messages */}
-              {challenge?.status === 'resigned' && (
-                <View style={styles.resignationStatusCard}>
-                  <Ionicons 
-                    name="flag" 
-                    size={24} 
-                    color={challenge.resigned_by === user?.id ? UI_COLORS.DANGER : UI_COLORS.WARNING} 
-                  />
-                  <View style={styles.resignationStatusText}>
-                    {challenge.resigned_by === user?.id ? (
-                      <Text style={styles.resignationStatusTitle}>You Resigned</Text>
-                    ) : challenge.mode === 'vs' ? (
-                      <>
-                        <Text style={styles.resignationStatusTitle}>Opponent Resigned - You Win!</Text>
-                        <Text style={styles.resignationStatusSubtitle}>
-                          {otherUserProgress?.username || 'Your opponent'} resigned from this challenge.
-                        </Text>
-                      </>
-                    ) : (
-                      <>
-                        <Text style={styles.resignationStatusTitle}>Challenge Resigned</Text>
-                        <Text style={styles.resignationStatusSubtitle}>
-                          A participant resigned from this challenge.
-                        </Text>
-                      </>
-                    )}
-                  </View>
+            <View style={styles.horizontalScrollContainer}>
+              <FlatList
+                ref={flatListRef}
+                data={challenges}
+                renderItem={renderChallengeCard}
+                keyExtractor={(item) => item.challenge.id}
+                horizontal
+                pagingEnabled
+                showsHorizontalScrollIndicator={false}
+                onMomentumScrollEnd={handleScroll}
+                contentContainerStyle={{ width: screenWidth * 0.9 * challenges.length }}
+                getItemLayout={(data, index) => ({
+                  length: screenWidth * 0.9,
+                  offset: screenWidth * 0.9 * index,
+                  index,
+                })}
+              />
+              
+              {/* Pagination Dots */}
+              {challenges.length > 1 && (
+                <View style={styles.paginationDotsContainer}>
+                  {challenges.map((item, index) => (
+                    <View
+                      key={`dot-${item.challenge.id}`}
+                      style={[
+                        styles.paginationDot,
+                        index === currentPageIndex && styles.paginationDotActive,
+                      ]}
+                    />
+                  ))}
                 </View>
               )}
             </View>
@@ -426,7 +767,6 @@ const ChallengeDetailModal: React.FC<ChallengeDetailModalProps> = ({
     </Modal>
   );
 };
-
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
@@ -452,6 +792,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.3,
     shadowRadius: 8,
     elevation: 10,
+    overflow: 'hidden',
   },
   closeButtonTopRight: {
     position: 'absolute',
@@ -494,6 +835,9 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   content: {
+    minHeight: 200,
+  },
+  contentContainer: {
     padding: 20,
     paddingTop: 50,
     paddingBottom: 20,
@@ -703,6 +1047,152 @@ const styles = StyleSheet.create({
   resignationStatusSubtitle: {
     fontSize: 14,
     color: '#666',
+  },
+  pendingStatusCard: {
+    backgroundColor: UI_COLORS.WARNING + '15',
+    borderRadius: 16,
+    padding: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: UI_COLORS.WARNING + '40',
+  },
+  pendingStatusText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: UI_COLORS.WARNING,
+    marginLeft: 8,
+  },
+  actionButtonsContainer: {
+    marginTop: 16,
+    paddingTop: 16,
+    borderTopWidth: 1,
+    borderTopColor: '#E0E0E0',
+  },
+  cancelInviteButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    padding: 14,
+    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.3)',
+  },
+  cancelInviteButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: UI_COLORS.DANGER,
+  },
+  acceptDeclineContainer: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  acceptButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    padding: 14,
+    backgroundColor: UI_COLORS.SUCCESS,
+    borderRadius: 12,
+  },
+  acceptButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: 'white',
+  },
+  declineButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    padding: 14,
+    backgroundColor: 'rgba(239, 68, 68, 0.1)',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.3)',
+  },
+  declineButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: UI_COLORS.DANGER,
+  },
+  // Group challenge styles
+  acceptanceStatusContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    padding: 12,
+    backgroundColor: UI_COLORS.WARNING + '15',
+    borderRadius: 10,
+    marginBottom: 16,
+  },
+  acceptanceStatusText: {
+    flex: 1,
+    fontSize: 13,
+    color: UI_COLORS.WARNING,
+    fontWeight: '500',
+  },
+  currentUserCard: {
+    borderWidth: 2,
+    borderColor: UI_COLORS.PRIMARY + '40',
+    backgroundColor: UI_COLORS.PRIMARY + '05',
+  },
+  currentUserName: {
+    color: UI_COLORS.PRIMARY,
+    fontWeight: '700',
+  },
+  rankBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: UI_COLORS.LIGHT,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 8,
+  },
+  rankText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: UI_COLORS.DARK,
+  },
+  tieCard: {
+    backgroundColor: '#F5F5F5',
+    borderColor: '#999',
+  },
+  horizontalScrollContainer: {
+    width: '100%',
+    position: 'relative',
+  },
+  challengeCardScroll: {
+    width: '100%',
+  },
+  challengeCardContent: {
+    padding: 20,
+    paddingTop: 50,
+    paddingBottom: 20,
+  },
+  paginationDotsContainer: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingVertical: 16,
+    gap: 8,
+  },
+  paginationDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#D1D5DB',
+  },
+  paginationDotActive: {
+    backgroundColor: UI_COLORS.PRIMARY,
+    width: 24,
   },
 });
 

@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Linking, Platform, Alert } from 'react-native';
+import { Linking, Platform, Alert, View, ActivityIndicator } from 'react-native';
 import { NavigationContainer, useNavigation } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -553,7 +553,7 @@ function AppNavigator() {
           }
         }
       }
-    }, 500); // 500ms delay to allow deep links to process first
+    }, 100); // 100ms delay to allow deep links to process first
     
     return () => clearTimeout(timeoutId);
   }, [isAuthenticated, loading, isNavigationReady, pendingPasswordReset, user]);
@@ -587,6 +587,24 @@ function AppNavigator() {
     },
   };
 
+  // ========== SPLASH SCREEN GATE ==========
+  // Show splash screen while auth state is being determined
+  // This prevents the Login screen from flashing before redirecting to MainTabs
+  // NOTE: Must be AFTER all hooks to comply with Rules of Hooks
+  if (loading || !hasCheckedOnboarding) {
+    return (
+      <View style={{ 
+        flex: 1, 
+        justifyContent: 'center', 
+        alignItems: 'center', 
+        backgroundColor: UI_COLORS.PRIMARY 
+      }}>
+        <ActivityIndicator size="large" color="white" />
+      </View>
+    );
+  }
+  // ========== END SPLASH SCREEN GATE ==========
+
   return (
     <NavigationContainer
       ref={navigationRef}
@@ -614,7 +632,13 @@ function AppNavigator() {
       }}
     >
       <Stack.Navigator
-        initialRouteName={showOnboarding ? "Onboarding" : "Login"}
+        initialRouteName={
+          showOnboarding 
+            ? "Onboarding" 
+            : isAuthenticated 
+              ? "MainTabs" 
+              : "Login"
+        }
         screenOptions={{
           headerShown: false,
           animation: 'slide_from_right',

@@ -144,11 +144,16 @@ export class ExerciseManager {
   }
 
   /**
-   * Reset rep count for active detector
+   * Reset rep count for ALL detectors
+   * This ensures a clean slate when recording starts, regardless of which exercises
+   * were detected before recording began
    */
   resetRepCount(): void {
-    if (this.currentDetector && (this.currentDetector as any).resetRepCount) {
-      (this.currentDetector as any).resetRepCount();
+    // Reset ALL detectors to ensure clean slate when recording starts
+    for (const detector of this.detectors) {
+      if ((detector as any).resetRepCount) {
+        (detector as any).resetRepCount();
+      }
     }
   }
 

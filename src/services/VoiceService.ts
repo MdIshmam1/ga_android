@@ -17,6 +17,16 @@ class VoiceService {
     if (this.isInitialized) return;
 
     try {
+      // Override silent mode for iOS - allow TTS to play even when silent switch is on
+      if (Platform.OS === 'ios') {
+        try {
+          await Tts.setIgnoreSilentSwitch('ignore');
+          console.log('[VoiceService] Set to ignore silent switch');
+        } catch (error) {
+          console.warn('[VoiceService] Could not set ignore silent switch:', error);
+        }
+      }
+
       // Set default language
       await Tts.setDefaultLanguage('en-US');
       

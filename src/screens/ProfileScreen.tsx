@@ -25,11 +25,12 @@ import { UI_COLORS, EXERCISES } from '../utils/constants';
 import { supabaseWorkoutService } from '../services/SupabaseWorkoutService';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../services/supabase';
-import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../../App';
 import { profileCacheService } from '../services/ProfileCacheService';
 import { AchievementsSkeleton, StreakSkeleton, ProfileHeaderSkeleton } from '../components/SkeletonLoader';
+import { socialService } from '../services/SocialService';
 
 interface AchievementStats {
   exerciseId: string;
@@ -55,6 +56,11 @@ const ProfileScreen: React.FC = () => {
   const [longestStreak, setLongestStreak] = useState<number>(0);
   const [refreshing, setRefreshing] = useState(false);
   const [expandedAchievements, setExpandedAchievements] = useState<Set<string>>(new Set());
+  const [challengeWins, setChallengeWins] = useState<{ daily: number; vs: number; coop: number }>({
+    daily: 0,
+    vs: 0,
+    coop: 0,
+  });
   
   // Loading states for different sections
   const [isInitialLoad, setIsInitialLoad] = useState(true);
@@ -65,14 +71,16 @@ const ProfileScreen: React.FC = () => {
   const [shouldReopenSettings, setShouldReopenSettings] = useState(false);
   
   // Listen for when screen comes into focus to reopen settings if needed
-  useFocusEffect(
-    React.useCallback(() => {
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('focus', () => {
       if (shouldReopenSettings) {
         setSettingsModalVisible(true);
         setShouldReopenSettings(false);
       }
-    }, [shouldReopenSettings])
-  );
+    });
+
+    return unsubscribe;
+  }, [shouldReopenSettings, navigation]);
   
   // User profile data
   const [height, setHeight] = useState<string>('');
@@ -127,22 +135,26 @@ const ProfileScreen: React.FC = () => {
   const username = user?.username || user?.email?.split('@')[0] || 'User';
 
   // Initialize cache service and load data when component mounts
+  // Also reload when screen comes into focus using navigation.addListener for reliable refresh
   useEffect(() => {
     if (user?.id) {
       profileCacheService.initialize(user.id);
       loadProfileDataWithCache();
     }
-  }, [user?.id]);
 
-  // Reload when screen comes into focus - use cached data for instant feel
-  useFocusEffect(
-    React.useCallback(() => {
+    // Use navigation focus listener for reliable refresh when returning from other screens
+    const unsubscribe = navigation.addListener('focus', () => {
       if (user?.id) {
+        console.log('[ProfileScreen] Focus gained - invalidating cache and refreshing data');
         profileCacheService.initialize(user.id);
+        // Invalidate cache to ensure fresh data is fetched on focus
+        profileCacheService.invalidateCache();
         loadProfileDataWithCache();
       }
-    }, [user?.id])
-  );
+    });
+
+    return unsubscribe;
+  }, [user?.id, navigation]);
 
   /**
    * Load profile data using cache service - stale-while-revalidate pattern
@@ -267,6 +279,15 @@ const ProfileScreen: React.FC = () => {
       const streakCount = streaksResult.data.isFrozen ? streaksResult.data.lastStreakCount : streaksResult.data.current;
       setDailyStreak(streakCount);
       setLongestStreak(streaksResult.data.longest);
+
+      // Load challenge wins
+      try {
+        await socialService.initialize(userId);
+        const wins = await socialService.getChallengeWins(userId);
+        setChallengeWins(wins);
+      } catch (winsError) {
+        console.error('[ProfileScreen] Error loading challenge wins:', winsError);
+      }
 
     } catch (error) {
       console.error('[ProfileScreen] Error loading profile data:', error);
@@ -926,9 +947,15 @@ const ProfileScreen: React.FC = () => {
           </View>
 
           {/* Running Totals */}
-          <View style={styles.achievementCard}>
+          <View style={[
+            styles.achievementCard,
+            !expandedAchievements.has('runningTotal') && styles.achievementCardCollapsed
+          ]}>
             <TouchableOpacity
-              style={styles.achievementHeader}
+              style={[
+                styles.achievementHeader,
+                expandedAchievements.has('runningTotal') && styles.achievementHeaderExpanded
+              ]}
               onPress={() => toggleAchievement('runningTotal')}
               activeOpacity={0.7}
             >
@@ -961,9 +988,15 @@ const ProfileScreen: React.FC = () => {
           </View>
 
           {/* 1 Set Max */}
-          <View style={styles.achievementCard}>
+          <View style={[
+            styles.achievementCard,
+            !expandedAchievements.has('oneSetMax') && styles.achievementCardCollapsed
+          ]}>
             <TouchableOpacity
-              style={styles.achievementHeader}
+              style={[
+                styles.achievementHeader,
+                expandedAchievements.has('oneSetMax') && styles.achievementHeaderExpanded
+              ]}
               onPress={() => toggleAchievement('oneSetMax')}
               activeOpacity={0.7}
             >
@@ -996,9 +1029,15 @@ const ProfileScreen: React.FC = () => {
           </View>
 
           {/* Single Day Max */}
-          <View style={styles.achievementCard}>
+          <View style={[
+            styles.achievementCard,
+            !expandedAchievements.has('singleDayMax') && styles.achievementCardCollapsed
+          ]}>
             <TouchableOpacity
-              style={styles.achievementHeader}
+              style={[
+                styles.achievementHeader,
+                expandedAchievements.has('singleDayMax') && styles.achievementHeaderExpanded
+              ]}
               onPress={() => toggleAchievement('singleDayMax')}
               activeOpacity={0.7}
             >
@@ -1026,6 +1065,45 @@ const ProfileScreen: React.FC = () => {
                     </View>
                   );
                 })}
+              </View>
+            )}
+          </View>
+
+          {/* Challenges Won */}
+          <View style={[
+            styles.achievementCard,
+            !expandedAchievements.has('challengesWon') && styles.achievementCardCollapsed
+          ]}>
+            <TouchableOpacity
+              style={[
+                styles.achievementHeader,
+                expandedAchievements.has('challengesWon') && styles.achievementHeaderExpanded
+              ]}
+              onPress={() => toggleAchievement('challengesWon')}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.exerciseName}>Challenges Won</Text>
+              <Ionicons
+                name={expandedAchievements.has('challengesWon') ? 'chevron-up' : 'chevron-down'}
+                size={20}
+                color={UI_COLORS.DARK}
+              />
+            </TouchableOpacity>
+
+            {expandedAchievements.has('challengesWon') && (
+              <View style={styles.statsContainer}>
+                <View style={styles.statItem}>
+                  <Text style={styles.statLabel}>Daily Challenge</Text>
+                  <Text style={styles.statValue}>{challengeWins.daily}</Text>
+                </View>
+                <View style={styles.statItem}>
+                  <Text style={styles.statLabel}>VS. Mode</Text>
+                  <Text style={styles.statValue}>{challengeWins.vs}</Text>
+                </View>
+                <View style={styles.statItem}>
+                  <Text style={styles.statLabel}>Co-op Mode</Text>
+                  <Text style={styles.statValue}>{challengeWins.coop}</Text>
+                </View>
               </View>
             )}
           </View>
@@ -1945,10 +2023,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: UI_COLORS.LIGHT,
   },
+  achievementCardCollapsed: {
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+  },
   achievementHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    paddingBottom: 0,
+    borderBottomWidth: 0,
+  },
+  achievementHeaderExpanded: {
     paddingBottom: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#E0E0E0',

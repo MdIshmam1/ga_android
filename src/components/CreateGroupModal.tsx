@@ -25,6 +25,7 @@ interface CreateGroupModalProps {
     name: string;
     isOnline?: boolean;
     streak?: number;
+    status?: 'accepted' | 'pending'; // Only accepted friends should be selectable
   }>;
 }
 
@@ -36,6 +37,9 @@ const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
 }) => {
   const [groupName, setGroupName] = useState('');
   const [selectedFriendIds, setSelectedFriendIds] = useState<Set<string>>(new Set());
+
+  // Filter to only show accepted friends (safety check - pending friends cannot be added to groups)
+  const activeFriends = friends.filter(f => !f.status || f.status === 'accepted');
 
   useEffect(() => {
     if (visible) {
@@ -111,7 +115,7 @@ const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                 <Text style={styles.label}>
                   Select Friends ({selectedFriendIds.size} selected)
                 </Text>
-                {friends.length === 0 ? (
+                {activeFriends.length === 0 ? (
                   <View style={styles.emptyState}>
                     <Ionicons name="people-outline" size={48} color={UI_COLORS.DARK} />
                     <Text style={styles.emptyStateText}>No friends available</Text>
@@ -121,7 +125,7 @@ const CreateGroupModal: React.FC<CreateGroupModalProps> = ({
                   </View>
                 ) : (
                   <View style={styles.friendsList}>
-                    {friends.map((friend) => {
+                    {activeFriends.map((friend) => {
                       const isSelected = selectedFriendIds.has(friend.userId);
                       return (
                         <TouchableOpacity
