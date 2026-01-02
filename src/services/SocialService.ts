@@ -1592,22 +1592,23 @@ class SocialService {
       const challengeIds = participations.map(p => p.challenge_id);
 
       const { data: challenges, error: chalError } = await supabase
-        .from('challenges')
-        .select(`
-          *,
-          exercises:exercise_id (
-            id,
-            name,
-            slug
-          ),
-          creator:created_by (
-            id,
-            username,
-            email,
-            avatar_url
-          )
-        `)
-        .in('id', challengeIds);
+      .from('challenges')
+      .select(`
+        *,
+        exercises:exercise_id (
+          id,
+          name,
+          slug
+        ),
+        creator:created_by (
+          id,
+          username,
+          email,
+          avatar_url
+        )
+      `)
+      .in('id', challengeIds)
+      .eq('status', 'pending'); // Only return challenges with pending status
 
       if (chalError) {
         console.error('[SocialService] Error getting pending challenges:', chalError);

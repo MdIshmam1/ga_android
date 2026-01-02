@@ -75,6 +75,12 @@ export class SquatDetector extends BaseExerciseDetector {
   // Stance status tracking
   private stanceStatus: StanceStatus = StanceStatus.WAITING_FOR_STANCE;
 
+  // Rapid transition detection
+  private downStateStartTime: number = 0;
+  private lastRepTime: number = 0;
+  private readonly MIN_DOWN_DURATION_MS = 100; // Minimum time in DOWN state before allowing UP transition
+  private readonly MIN_REP_INTERVAL_MS = 300; // Minimum time between reps
+
   /**
    * Calculate foot orientation to determine if user is at a trackable angle
    * 
@@ -305,13 +311,35 @@ export class SquatDetector extends BaseExerciseDetector {
     // State machine
     if (this.state === SquatState.UP && smoothedRatio < downThreshold) {
       this.state = SquatState.DOWN;
+      this.downStateStartTime = Date.now(); // Track when entering DOWN state
       console.log(`[SquatDetector] ⬇️ DOWN (ratio: ${smoothedRatio.toFixed(3)} < ${downThreshold.toFixed(3)})`);
     }
     
     if (this.state === SquatState.DOWN && smoothedRatio > upThreshold) {
-      this.state = SquatState.UP;
-      this.repCount++;
-      console.log(`[SquatDetector] ✅ REP ${this.repCount} (ratio: ${smoothedRatio.toFixed(3)} > ${upThreshold.toFixed(3)})`);
+      const now = Date.now();
+      const timeSinceLastRep = now - this.lastRepTime;
+      const timeInDownState = now - this.downStateStartTime;
+      
+      // Rapid transition detection: require minimum durations before counting rep
+      const hasMinRepInterval = timeSinceLastRep >= this.MIN_REP_INTERVAL_MS;
+      const hasMinDownDuration = timeInDownState >= this.MIN_DOWN_DURATION_MS;
+      
+      if (hasMinRepInterval && hasMinDownDuration) {
+        this.state = SquatState.UP;
+        this.repCount++;
+        this.lastRepTime = now;
+        console.log(`[SquatDetector] ✅ REP ${this.repCount} (ratio: ${smoothedRatio.toFixed(3)} > ${upThreshold.toFixed(3)})`);
+      } else {
+        // Transition to UP state to prevent getting stuck, but don't count rep
+        this.state = SquatState.UP;
+        // Log rejection occasionally for debugging
+        if (Math.random() < 0.2) {
+          const reasons = [];
+          if (!hasMinRepInterval) reasons.push(`repInterval:${timeSinceLastRep}ms<${this.MIN_REP_INTERVAL_MS}ms`);
+          if (!hasMinDownDuration) reasons.push(`downTime:${timeInDownState}ms<${this.MIN_DOWN_DURATION_MS}ms`);
+          console.log(`[SquatDetector] ⚠️ Rep rejected (too rapid): ${reasons.join(', ')}`);
+        }
+      }
     }
 
     // Confidence based on landmark visibility
@@ -365,6 +393,8 @@ export class SquatDetector extends BaseExerciseDetector {
     this.repCount = 0;
     this.state = SquatState.UP;
     this.ratioHistory = [];
+    this.lastRepTime = 0;
+    this.downStateStartTime = 0;
     // Keep calibration - don't reset baseline unless full reset
   }
 
@@ -387,6 +417,8 @@ export class SquatDetector extends BaseExerciseDetector {
     this.standingBaseline = null;
     this.calibrationRatios = [];
     this.stanceStatus = StanceStatus.WAITING_FOR_STANCE;
+    this.lastRepTime = 0;
+    this.downStateStartTime = 0;
   }
 
   protected areRequiredLandmarksVisible(landmarks: Landmark[]): boolean {

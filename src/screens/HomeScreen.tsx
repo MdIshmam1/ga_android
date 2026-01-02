@@ -599,19 +599,17 @@ const HomeScreen: React.FC = () => {
             activeOpacity={0.7}
           >
             <Ionicons 
-              name={(dailyStreak.isFrozen || (dailyStreak.count === 0 && dailyStreak.lastStreakCount > 0)) ? "close-outline" : "flame"} 
+              name={dailyStreak.count > 0 ? "flame" : "close-outline"} 
               size={24} 
-              color={(dailyStreak.isFrozen || (dailyStreak.count === 0 && dailyStreak.lastStreakCount > 0)) ? '#999' : (isTodayCompleted ? UI_COLORS.DANGER : '#999')} 
+              color={dailyStreak.count > 0 && isTodayCompleted ? UI_COLORS.DANGER : '#999'} 
             />
             <Text style={[
               styles.streakText,
-              (dailyStreak.isFrozen || !isTodayCompleted || dailyStreak.count === 0) && styles.streakTextGrayed
+              (dailyStreak.count === 0 || !isTodayCompleted) && styles.streakTextGrayed
             ]}>
-              {(dailyStreak.isFrozen || (dailyStreak.count === 0 && dailyStreak.lastStreakCount > 0))
-                ? `${dailyStreak.lastStreakCount} Day Winning Streak`
-                : dailyStreak.count > 0 
-                  ? `${dailyStreak.count} Day Winning Streak`
-                  : 'No current streak'}
+              {dailyStreak.count > 0
+                ? `${dailyStreak.count} Day Daily Streak`
+                : 'No current streak'}
             </Text>
           </TouchableOpacity>
         </View>

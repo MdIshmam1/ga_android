@@ -10,6 +10,83 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
+/**
+ * Check for duplicate notification before inserting
+ * Matches the logic in NotificationService.createNotification()
+ */
+async function checkDuplicateNotification(
+  supabase: any,
+  userId: string,
+  type: string,
+  challengeId?: string
+): Promise<boolean> {
+  try {
+    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    let query = supabase
+      .from("notifications")
+      .select("id")
+      .eq("user_id", userId)
+      .eq("type", type)
+      .eq("dismissed", false)
+      .gte("created_at", oneHourAgo)
+      .limit(1);
+
+    // If challenge_id is provided, also check for same challenge_id to prevent duplicates
+    if (challengeId) {
+      query = query.eq("data->>challenge_id", challengeId);
+    }
+
+    const { data: existing } = await query.maybeSingle();
+    return !!existing; // Return true if duplicate exists
+  } catch (error) {
+    console.error("[process-challenge-deadlines] Error checking duplicate:", error);
+    return false; // On error, allow insert (better to have duplicate than miss notification)
+  }
+}
+
+/**
+ * Create notification with duplicate checking
+ */
+async function createNotificationSafely(
+  supabase: any,
+  userId: string,
+  type: string,
+  title: string,
+  message: string,
+  data: any,
+  challengeId?: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    // Check for duplicates
+    const isDuplicate = await checkDuplicateNotification(supabase, userId, type, challengeId);
+    if (isDuplicate) {
+      console.log(`[process-challenge-deadlines] Skipping duplicate notification: ${type} for user ${userId}`);
+      return { success: true }; // Skip duplicate
+    }
+
+    // Insert notification
+    const { error } = await supabase.from("notifications").insert({
+      user_id: userId,
+      type,
+      title,
+      message,
+      data: data || null,
+      read: false,
+      dismissed: false,
+    });
+
+    if (error) {
+      console.error(`[process-challenge-deadlines] Error inserting notification:`, error);
+      return { success: false, error: error.message };
+    }
+
+    return { success: true };
+  } catch (error: any) {
+    console.error(`[process-challenge-deadlines] Error creating notification:`, error);
+    return { success: false, error: error.message || "Unknown error" };
+  }
+}
+
 serve(async (req) => {
   // Handle CORS preflight
   if (req.method === "OPTIONS") {
@@ -123,52 +200,52 @@ serve(async (req) => {
               // VS MODE notifications
               if (challengeResult.is_tie && finalResult === "draw") {
                 // Tie notification
-                await supabase.from("notifications").insert({
-                  user_id: userId,
-                  type: "social_challenge_win",
-                  title: "Challenge Ended - Draw!",
-                  message: `The VS challenge ended in a tie! Multiple participants finished with ${challengeResult.top_reps || 0} reps.`,
-                  data: {
+                await createNotificationSafely(
+                  supabase,
+                  userId,
+                  "social_challenge_win",
+                  "Challenge Ended - Draw!",
+                  `The VS challenge ended in a tie! Multiple participants finished with ${challengeResult.top_reps || 0} reps.`,
+                  {
                     challenge_id: challengeId,
                     group_id: challenge.group_id,
                     mode: "vs",
                     is_tie: true,
                   },
-                  read: false,
-                  dismissed: false,
-                });
+                  challengeId
+                );
               } else if (finalResult === "win") {
                 // Win notification
-                await supabase.from("notifications").insert({
-                  user_id: userId,
-                  type: "social_challenge_win",
-                  title: "🏅 You Won!",
-                  message: `You won the VS challenge with ${challengeResult.top_reps || 0} reps!`,
-                  data: {
+                await createNotificationSafely(
+                  supabase,
+                  userId,
+                  "social_challenge_win",
+                  "🏅 You Won!",
+                  `You won the VS challenge with ${challengeResult.top_reps || 0} reps!`,
+                  {
                     challenge_id: challengeId,
                     group_id: challenge.group_id,
                     mode: "vs",
                     exercise_name: challenge.exercises?.name,
                   },
-                  read: false,
-                  dismissed: false,
-                });
+                  challengeId
+                );
               } else if (finalResult === "loss") {
                 // Loss notification
-                await supabase.from("notifications").insert({
-                  user_id: userId,
-                  type: "social_challenge_win",
-                  title: "Challenge Complete",
-                  message: `${winnerName} won the VS challenge with ${challengeResult.top_reps || 0} reps.`,
-                  data: {
+                await createNotificationSafely(
+                  supabase,
+                  userId,
+                  "social_challenge_win",
+                  "Challenge Complete",
+                  `${winnerName} won the VS challenge with ${challengeResult.top_reps || 0} reps.`,
+                  {
                     challenge_id: challengeId,
                     group_id: challenge.group_id,
                     mode: "vs",
                     winner_id: challengeResult.winner_id,
                   },
-                  read: false,
-                  dismissed: false,
-                });
+                  challengeId
+                );
               }
             } else if (mode === "coop") {
               // CO-OP MODE notifications
@@ -179,37 +256,37 @@ serve(async (req) => {
                   .map((p: any) => p.users?.username || p.users?.email?.split("@")[0] || "Participant")
                   .join(", ");
 
-                await supabase.from("notifications").insert({
-                  user_id: userId,
-                  type: "social_challenge_win",
-                  title: "🤝 Co-op Challenge Complete!",
-                  message: otherParticipants
+                await createNotificationSafely(
+                  supabase,
+                  userId,
+                  "social_challenge_win",
+                  "🤝 Co-op Challenge Complete!",
+                  otherParticipants
                     ? `You and ${otherParticipants} completed the challenge together!`
                     : "You completed the co-op challenge!",
-                  data: {
+                  {
                     challenge_id: challengeId,
                     group_id: challenge.group_id,
                     mode: "coop",
                     exercise_name: challenge.exercises?.name,
                   },
-                  read: false,
-                  dismissed: false,
-                });
+                  challengeId
+                );
               } else if (status === "expired" && finalResult === "loss") {
                 // Loss notification (deadline passed, not all completed)
-                await supabase.from("notifications").insert({
-                  user_id: userId,
-                  type: "challenge_deadline",
-                  title: "Challenge Expired",
-                  message: "The co-op challenge expired. Not all participants completed their target reps.",
-                  data: {
+                await createNotificationSafely(
+                  supabase,
+                  userId,
+                  "challenge_deadline",
+                  "Challenge Expired",
+                  "The co-op challenge expired. Not all participants completed their target reps.",
+                  {
                     challenge_id: challengeId,
                     group_id: challenge.group_id,
                     mode: "coop",
                   },
-                  read: false,
-                  dismissed: false,
-                });
+                  challengeId
+                );
               }
             }
 

@@ -3,6 +3,7 @@ import { notificationService } from './NotificationService';
 import { achievementService, SessionAchievementData, AchievementResult } from './AchievementService';
 import { pushNotificationService } from './PushNotificationService';
 import { WorkoutSet, WorkoutSession, Exercise, UserExerciseStats } from '../types/supabase';
+import { formatLocalDate } from '../utils/dateUtils';
 
 export interface WorkoutRecord {
   id: string;
@@ -884,24 +885,35 @@ class SupabaseWorkoutService {
         .eq('exercise_id', exerciseId)
         .single();
 
-      // Calculate today's total for this exercise
-      // Get today's workouts and sum for this exercise
+      // Calculate today's total for this exercise directly from workout_sets
+      // This ensures consistency with how the journal calculates it
       const today = new Date();
       today.setHours(0, 0, 0, 0);
-      const todayWorkouts = await this.getWorkoutsForDate(today);
-      
-      // Get exercise slug to filter workouts
-      const { data: exerciseData } = await supabase
-        .from('exercises')
-        .select('slug')
-        .eq('id', exerciseId)
-        .single();
-      
-      const exerciseSlug = exerciseData?.slug || '';
-      
-      const todayTotal = todayWorkouts
-        .filter(w => w.exerciseId === exerciseSlug)
-        .reduce((sum, w) => sum + w.value, 0) + increment; // Add current increment
+      const endOfDay = new Date();
+      endOfDay.setHours(23, 59, 59, 999);
+
+      // Get all user sessions
+      const { data: allUserSessions } = await supabase
+        .from('workout_sessions')
+        .select('id')
+        .eq('user_id', this.currentUserId);
+
+      let todayTotal = 0;
+      if (allUserSessions && allUserSessions.length > 0) {
+        const sessionIds = allUserSessions.map(s => s.id);
+        
+        // Query workout_sets directly for today (same as journal does)
+        const { data: todaySets } = await supabase
+          .from('workout_sets')
+          .select('rep_count')
+          .eq('exercise_id', exerciseId)
+          .in('session_id', sessionIds)
+          .gte('recorded_at', today.toISOString())
+          .lte('recorded_at', endOfDay.toISOString());
+
+        // Sum directly from workout_sets (the increment is already saved in the database)
+        todayTotal = (todaySets || []).reduce((sum: number, set: any) => sum + (set.rep_count || 0), 0);
+      }
 
       if (currentStats && !statsError) {
         // Update existing stats
@@ -1068,7 +1080,9 @@ class SupabaseWorkoutService {
     exerciseName: string;
     runningTotal: number;
     oneSetMax: number;
+    oneSetMaxDate: string | null;
     singleDayMax: number;
+    singleDayMaxDate: string | null;
     lastUpdated: number;
   }>> {
     if (!this.currentUserId) {
@@ -1077,14 +1091,152 @@ class SupabaseWorkoutService {
 
     try {
       const stats = await this.getUserStats();
-      return stats.map((stat: any) => ({
-        exerciseId: stat.exercises?.slug || '',
-        exerciseName: stat.exercises?.name || 'Unknown',
-        runningTotal: stat.total_reps || 0,
-        oneSetMax: stat.best_single_set || 0,
-        singleDayMax: stat.best_single_day || 0,
-        lastUpdated: new Date(stat.updated_at || stat.created_at || Date.now()).getTime(),
-      }));
+      
+      // Fetch dates and recalculate singleDayMax from actual data for each exercise
+      const achievementsWithDates = await Promise.all(
+        stats.map(async (stat: any) => {
+          const exerciseId = stat.exercise_id;
+          const exerciseSlug = stat.exercises?.slug || '';
+          const bestSingleSet = stat.best_single_set || 0;
+
+          let oneSetMaxDate: string | null = null;
+          let singleDayMaxDate: string | null = null;
+          let actualBestSingleDay = 0; // Recalculate from actual data (same as journal)
+
+          // Find date when best_single_set was achieved
+          if (bestSingleSet > 0) {
+            try {
+              const { data: userSessions, error: sessionsError } = await supabase
+                .from('workout_sessions')
+                .select('id')
+                .eq('user_id', this.currentUserId);
+
+              if (!sessionsError && userSessions && userSessions.length > 0) {
+                const sessionIds = userSessions.map(s => s.id);
+                
+                // Get all workout sets for this exercise, grouped by session and set_number
+                const { data: allSets, error: setsError } = await supabase
+                  .from('workout_sets')
+                  .select('recorded_at, rep_count, session_id, set_number')
+                  .eq('exercise_id', exerciseId)
+                  .in('session_id', sessionIds)
+                  .order('recorded_at', { ascending: false });
+
+                if (!setsError && allSets && allSets.length > 0) {
+                  // Group sets by session_id and set_number, then sum rep_count for each set
+                  const setTotals = new Map<string, { total: number; date: string | null }>();
+                  
+                  allSets.forEach((set: any) => {
+                    const setKey = `${set.session_id}_${set.set_number || 1}`;
+                    const current = setTotals.get(setKey) || { total: 0, date: set.recorded_at || null };
+                    current.total += (set.rep_count || 0);
+                    // Use the most recent recorded_at for this set
+                    if (set.recorded_at && (!current.date || set.recorded_at > current.date)) {
+                      current.date = set.recorded_at;
+                    }
+                    setTotals.set(setKey, current);
+                  });
+
+                  // Find the set with total matching best_single_set (most recent first)
+                  const matchingSets = Array.from(setTotals.entries())
+                    .filter(([_, data]) => data.total === bestSingleSet && data.date)
+                    .sort(([_, dataA], [__, dataB]) => {
+                      // Sort by date descending (most recent first)
+                      if (!dataA.date || !dataB.date) return 0;
+                      return dataB.date.localeCompare(dataA.date);
+                    });
+
+                  if (matchingSets.length > 0) {
+                    oneSetMaxDate = formatLocalDate(matchingSets[0][1].date!);
+                    if (__DEV__) {
+                      console.log(`[SupabaseWorkoutService] Found oneSetMax date for ${exerciseSlug}: ${oneSetMaxDate} (value: ${bestSingleSet})`);
+                    }
+                  } else {
+                    if (__DEV__) {
+                      const maxSetTotal = Math.max(...Array.from(setTotals.values()).map(d => d.total), 0);
+                      console.log(`[SupabaseWorkoutService] No set found matching best_single_set=${bestSingleSet} for ${exerciseSlug}. Max set total found: ${maxSetTotal}`);
+                    }
+                  }
+                }
+              }
+            } catch (error) {
+              console.error('[SupabaseWorkoutService] Error fetching oneSetMax date:', error);
+            }
+          }
+
+          // Calculate actual best_single_day from workout_sets (same calculation as journal)
+          try {
+            // Get all user's sessions
+            const { data: userSessions, error: sessionsError } = await supabase
+              .from('workout_sessions')
+              .select('id, started_at')
+              .eq('user_id', this.currentUserId);
+
+            if (!sessionsError && userSessions && userSessions.length > 0) {
+              const sessionIds = userSessions.map(s => s.id);
+              const sessionMap = new Map(userSessions.map(s => [s.id, s.started_at]));
+
+              // Get all workout sets for this exercise from user's sessions
+              const { data: allSets, error: setsError } = await supabase
+                .from('workout_sets')
+                .select('recorded_at, rep_count, session_id, set_number')
+                .eq('exercise_id', exerciseId)
+                .in('session_id', sessionIds);
+
+              if (!setsError && allSets && allSets.length > 0) {
+                // Group by date and sum reps per day (same as journal calculation)
+                const dailyTotals = new Map<string, number>();
+                allSets.forEach((set: any) => {
+                  const date = set.recorded_at 
+                    ? formatLocalDate(set.recorded_at)
+                    : (sessionMap.get(set.session_id) 
+                        ? formatLocalDate(sessionMap.get(set.session_id)!)
+                        : null);
+                  if (date) {
+                    const currentTotal = dailyTotals.get(date) || 0;
+                    dailyTotals.set(date, currentTotal + (set.rep_count || 0));
+                  }
+                });
+
+                // Get the actual maximum daily total (same calculation as journal)
+                actualBestSingleDay = Math.max(...Array.from(dailyTotals.values()), 0);
+
+                if (__DEV__) {
+                  console.log(`[SupabaseWorkoutService] Daily totals for ${exerciseSlug}:`, Array.from(dailyTotals.entries()).map(([date, total]) => `${date}: ${total}`));
+                  console.log(`[SupabaseWorkoutService] Actual best_single_day for ${exerciseSlug}: ${actualBestSingleDay} (stored: ${stat.best_single_day || 0})`);
+                }
+
+                // Find the date with the maximum daily total (most recent first)
+                const sortedDates = Array.from(dailyTotals.entries())
+                  .filter(([_, total]) => total === actualBestSingleDay)
+                  .sort(([dateA], [dateB]) => dateB.localeCompare(dateA)); // Most recent first
+
+                if (sortedDates.length > 0) {
+                  singleDayMaxDate = sortedDates[0][0];
+                  if (__DEV__) {
+                    console.log(`[SupabaseWorkoutService] Found singleDayMax date for ${exerciseSlug}: ${singleDayMaxDate} (value: ${actualBestSingleDay})`);
+                  }
+                }
+              }
+            }
+          } catch (error) {
+            console.error('[SupabaseWorkoutService] Error calculating singleDayMax:', error);
+          }
+
+          return {
+            exerciseId: exerciseSlug,
+            exerciseName: stat.exercises?.name || 'Unknown',
+            runningTotal: stat.total_reps || 0,
+            oneSetMax: bestSingleSet,
+            oneSetMaxDate,
+            singleDayMax: actualBestSingleDay, // Use recalculated value from actual data (same as journal)
+            singleDayMaxDate,
+            lastUpdated: new Date(stat.updated_at || stat.created_at || Date.now()).getTime(),
+          };
+        })
+      );
+
+      return achievementsWithDates;
     } catch (error) {
       console.error('[SupabaseWorkoutService] Error getting achievements:', error);
       return [];
@@ -1124,14 +1276,14 @@ class SupabaseWorkoutService {
       // Check if today has a completion
       const today = new Date();
       today.setHours(0, 0, 0, 0);
-      const todayString = today.toISOString().split('T')[0];
+      const todayString = formatLocalDate(today);
       const todayHasCompletion = completionDates.includes(todayString);
 
       // Check if yesterday has a completion
       const yesterday = new Date();
       yesterday.setDate(yesterday.getDate() - 1);
       yesterday.setHours(0, 0, 0, 0);
-      const yesterdayString = yesterday.toISOString().split('T')[0];
+      const yesterdayString = formatLocalDate(yesterday);
       const yesterdayHasCompletion = completionDates.includes(yesterdayString);
 
       // Calculate current active streak (consecutive days from today or yesterday)
@@ -1145,7 +1297,7 @@ class SupabaseWorkoutService {
 
       // Count consecutive days backwards from today/yesterday
       while (true) {
-        const dateString = currentDate.toISOString().split('T')[0];
+        const dateString = formatLocalDate(currentDate);
         if (completionDates.includes(dateString)) {
           activeStreak++;
           currentDate.setDate(currentDate.getDate() - 1);
@@ -1154,45 +1306,13 @@ class SupabaseWorkoutService {
         }
       }
 
-      // Calculate last streak count (the count before it was frozen/broken)
-      // This is the same as activeStreak when active, or the broken streak when inactive
-      let lastStreakCount = activeStreak;
-
-      // If no active streak, find the most recent broken streak
-      if (activeStreak === 0) {
-        // Find the most recent streak that was broken
-        // Look for the most recent completion and count backwards from there
-        if (completionDates.length > 0) {
-          const mostRecentDate = new Date(completionDates[0]);
-          mostRecentDate.setHours(0, 0, 0, 0);
-          let checkDate = new Date(mostRecentDate);
-          let brokenStreak = 0;
-
-          while (true) {
-            const dateString = checkDate.toISOString().split('T')[0];
-            if (completionDates.includes(dateString)) {
-              brokenStreak++;
-              checkDate.setDate(checkDate.getDate() - 1);
-            } else {
-              break;
-            }
-          }
-          lastStreakCount = brokenStreak;
-        }
-      }
-
-      // Determine if streak is frozen
-      // Frozen if: 
-      // 1. Yesterday was completed, today is not completed (recently broken)
-      // OR
-      // 2. No active streak but there was a previous streak (broken streak)
-      const isFrozen = (!todayHasCompletion && yesterdayHasCompletion && activeStreak > 0) ||
-                      (activeStreak === 0 && lastStreakCount > 0);
+      // Determine if streak is frozen (yesterday completed but today not completed yet)
+      const isFrozen = !todayHasCompletion && yesterdayHasCompletion && activeStreak > 0;
 
       return {
         count: activeStreak,
         isFrozen,
-        lastStreakCount: isFrozen ? lastStreakCount : (activeStreak > 0 ? activeStreak : lastStreakCount),
+        lastStreakCount: 0, // No longer used, but keeping for backward compatibility
       };
     } catch (error) {
       console.error('[SupabaseWorkoutService] Error calculating streak:', error);
@@ -1238,7 +1358,7 @@ class SupabaseWorkoutService {
     try {
       const today = new Date();
       today.setHours(0, 0, 0, 0);
-      const todayString = today.toISOString().split('T')[0];
+      const todayString = formatLocalDate(today);
 
       const { data: completion, error } = await supabase
         .from('daily_challenge_completions')
@@ -1412,8 +1532,8 @@ class SupabaseWorkoutService {
     }
 
     try {
-      const startString = startDate.toISOString().split('T')[0];
-      const endString = endDate.toISOString().split('T')[0];
+      const startString = formatLocalDate(startDate);
+      const endString = formatLocalDate(endDate);
 
       // Get all workout sessions within the date range
       const { data: sessions, error } = await supabase
@@ -1435,7 +1555,7 @@ class SupabaseWorkoutService {
           (sessions || []).map(s => {
             const date = new Date(s.started_at);
             date.setHours(0, 0, 0, 0);
-            return date.toISOString().split('T')[0];
+            return formatLocalDate(date);
           })
         )
       );

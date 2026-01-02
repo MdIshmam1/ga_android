@@ -13,7 +13,7 @@ const SwipeableScreen: React.FC<SwipeableScreenProps> = ({ children, currentTab 
   const navigation = useNavigation<BottomTabNavigationProp<TabParamList>>();
 
   // Define tab order
-  const tabOrder: (keyof TabParamList)[] = ['Home', 'Diary', 'Friends', 'Profile', 'More'];
+  const tabOrder: (keyof TabParamList)[] = ['Home', 'Diary', 'Friends', 'Profile'];
 
   const currentIndex = tabOrder.indexOf(currentTab);
   const nextTab = currentIndex < tabOrder.length - 1 ? tabOrder[currentIndex + 1] : null;

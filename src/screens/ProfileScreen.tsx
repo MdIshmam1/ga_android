@@ -31,13 +31,16 @@ import type { RootStackParamList } from '../../App';
 import { profileCacheService } from '../services/ProfileCacheService';
 import { AchievementsSkeleton, StreakSkeleton, ProfileHeaderSkeleton } from '../components/SkeletonLoader';
 import { socialService } from '../services/SocialService';
+import { parseLocalDate } from '../utils/dateUtils';
 
 interface AchievementStats {
   exerciseId: string;
   exerciseName: string;
   runningTotal: number;
   oneSetMax: number;
+  oneSetMaxDate: string | null;
   singleDayMax: number;
+  singleDayMaxDate: string | null;
   lastUpdated: number;
 }
 import GradientBackground from '../components/GradientBackground';
@@ -56,6 +59,8 @@ const ProfileScreen: React.FC = () => {
   const [longestStreak, setLongestStreak] = useState<number>(0);
   const [refreshing, setRefreshing] = useState(false);
   const [expandedAchievements, setExpandedAchievements] = useState<Set<string>>(new Set());
+  const [showLongestStreakModal, setShowLongestStreakModal] = useState(false);
+  const [longestStreakDates, setLongestStreakDates] = useState<{ startDate: string | null; endDate: string | null }>({ startDate: null, endDate: null });
   const [challengeWins, setChallengeWins] = useState<{ daily: number; vs: number; coop: number }>({
     daily: 0,
     vs: 0,
@@ -194,6 +199,13 @@ const ProfileScreen: React.FC = () => {
       // Process achievements as they arrive
       achievementsPromise.then(({ data: stats }) => {
         setAchievements(stats);
+        // Debug: Log achievements with dates
+        if (__DEV__) {
+          console.log('[ProfileScreen] Initial achievements loaded:', stats);
+          stats.forEach(ach => {
+            console.log(`[ProfileScreen] ${ach.exerciseName}: oneSetMaxDate=${ach.oneSetMaxDate}, singleDayMaxDate=${ach.singleDayMaxDate}`);
+          });
+        }
         setIsLoadingAchievements(false);
       });
 
@@ -276,6 +288,13 @@ const ProfileScreen: React.FC = () => {
         applyProfileData(profileResult.data);
       }
       setAchievements(achievementsResult.data);
+      // Debug: Log achievements with dates
+      if (__DEV__) {
+        console.log('[ProfileScreen] Loaded achievements:', achievementsResult.data);
+        achievementsResult.data.forEach(ach => {
+          console.log(`[ProfileScreen] ${ach.exerciseName}: oneSetMaxDate=${ach.oneSetMaxDate}, singleDayMaxDate=${ach.singleDayMaxDate}`);
+        });
+      }
       const streakCount = streaksResult.data.isFrozen ? streaksResult.data.lastStreakCount : streaksResult.data.current;
       setDailyStreak(streakCount);
       setLongestStreak(streaksResult.data.longest);
@@ -314,6 +333,84 @@ const ProfileScreen: React.FC = () => {
 
   const getAchievementForExercise = (exerciseId: string): AchievementStats | null => {
     return achievements.find(a => a.exerciseId === exerciseId) || null;
+  };
+
+  /**
+   * Fetch the start and end dates of the longest streak
+   */
+  const fetchLongestStreakDates = async () => {
+    try {
+      if (!user?.id) return;
+
+      // Get all completion dates for the user, ordered by date
+      const { data: completions, error } = await supabase
+        .from('daily_challenge_completions')
+        .select('completion_date')
+        .eq('user_id', user.id)
+        .order('completion_date', { ascending: true });
+
+      if (error) throw error;
+      if (!completions || completions.length === 0) {
+        setLongestStreakDates({ startDate: null, endDate: null });
+        return;
+      }
+
+      // Work with date strings directly (YYYY-MM-DD format, no timezone issues)
+      const dateStrings = completions.map(c => c.completion_date).sort();
+      let longestStreakStart: string | null = null;
+      let longestStreakEnd: string | null = null;
+      let currentStreakStart: string = dateStrings[0];
+      let currentStreakEnd: string = dateStrings[0];
+      let longestLength = 1;
+      let currentLength = 1;
+
+      for (let i = 1; i < dateStrings.length; i++) {
+        const prevDateStr = dateStrings[i - 1];
+        const currentDateStr = dateStrings[i];
+        
+        // Parse dates in local timezone for comparison
+        const prevDate = parseLocalDate(prevDateStr);
+        const currentDate = parseLocalDate(currentDateStr);
+        const daysDiff = Math.floor((currentDate.getTime() - prevDate.getTime()) / (1000 * 60 * 60 * 24));
+
+        if (daysDiff === 1) {
+          // Consecutive day - continue streak
+          currentStreakEnd = currentDateStr;
+          currentLength++;
+        } else {
+          // Gap in streak - check if this was the longest
+          if (currentLength > longestLength) {
+            longestLength = currentLength;
+            longestStreakStart = currentStreakStart;
+            longestStreakEnd = currentStreakEnd;
+          }
+          // Start new streak
+          currentStreakStart = currentDateStr;
+          currentStreakEnd = currentDateStr;
+          currentLength = 1;
+        }
+      }
+
+      // Check final streak
+      if (currentLength > longestLength) {
+        longestStreakStart = currentStreakStart;
+        longestStreakEnd = currentStreakEnd;
+      }
+
+      // Dates are already in YYYY-MM-DD format
+      setLongestStreakDates({
+        startDate: longestStreakStart,
+        endDate: longestStreakEnd,
+      });
+    } catch (error) {
+      console.error('[ProfileScreen] Error fetching longest streak dates:', error);
+      setLongestStreakDates({ startDate: null, endDate: null });
+    }
+  };
+
+  const handleLongestStreakPress = async () => {
+    await fetchLongestStreakDates();
+    setShowLongestStreakModal(true);
   };
 
   const formatValue = (exerciseId: string, value: number): string => {
@@ -938,13 +1035,17 @@ const ProfileScreen: React.FC = () => {
           <Text style={styles.sectionTitle}>Achievements</Text>
           
           {/* Longest Streak */}
-          <View style={styles.streakCard}>
+          <TouchableOpacity
+            style={styles.streakCard}
+            onPress={handleLongestStreakPress}
+            activeOpacity={0.7}
+          >
             <View style={styles.streakHeader}>
               <Ionicons name="flame" size={24} color={UI_COLORS.DANGER} />
               <Text style={styles.streakLabel}>Longest Streak</Text>
             </View>
             <Text style={styles.streakValue}>{longestStreak} days</Text>
-          </View>
+          </TouchableOpacity>
 
           {/* Running Totals */}
           <View style={[
@@ -1013,11 +1114,21 @@ const ProfileScreen: React.FC = () => {
                 {['pushup', 'squat'].map((exerciseId) => {
                   const achievement = getAchievementForExercise(exerciseId);
                   const value = achievement?.oneSetMax || 0;
+                  const date = achievement?.oneSetMaxDate;
                   return (
                     <View key={exerciseId} style={styles.statItem}>
                       <Text style={styles.statLabel}>
                         {exerciseId === 'pushup' ? 'Push-up' : 'Squat'}
                       </Text>
+                      {date && (
+                        <Text style={styles.statDate}>
+                          {parseLocalDate(date).toLocaleDateString('en-US', {
+                            month: 'short',
+                            day: 'numeric',
+                            year: 'numeric',
+                          })}
+                        </Text>
+                      )}
                       <Text style={[styles.statValue, value > 0 && styles.highlightValue]}>
                         {formatValue(exerciseId, value)}
                       </Text>
@@ -1054,11 +1165,21 @@ const ProfileScreen: React.FC = () => {
                 {['pushup', 'squat'].map((exerciseId) => {
                   const achievement = getAchievementForExercise(exerciseId);
                   const value = achievement?.singleDayMax || 0;
+                  const date = achievement?.singleDayMaxDate;
                   return (
                     <View key={exerciseId} style={styles.statItem}>
                       <Text style={styles.statLabel}>
                         {exerciseId === 'pushup' ? 'Push-up' : 'Squat'}
                       </Text>
+                      {date && (
+                        <Text style={styles.statDate}>
+                          {parseLocalDate(date).toLocaleDateString('en-US', {
+                            month: 'short',
+                            day: 'numeric',
+                            year: 'numeric',
+                          })}
+                        </Text>
+                      )}
                       <Text style={[styles.statValue, value > 0 && styles.highlightValue]}>
                         {formatValue(exerciseId, value)}
                       </Text>
@@ -1833,6 +1954,57 @@ const ProfileScreen: React.FC = () => {
           </View>
         </View>
       </Modal>
+
+      {/* Longest Streak Dates Modal */}
+      <Modal
+        visible={showLongestStreakModal}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setShowLongestStreakModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <TouchableOpacity
+            style={styles.modalBackdrop}
+            activeOpacity={1}
+            onPress={() => setShowLongestStreakModal(false)}
+          />
+          <View style={styles.modalContent}>
+            <TouchableOpacity
+              style={styles.modalCloseButton}
+              onPress={() => setShowLongestStreakModal(false)}
+            >
+              <Ionicons name="close" size={24} color={UI_COLORS.DARK} />
+            </TouchableOpacity>
+            <Text style={styles.modalTitle}>Longest Streak</Text>
+            {longestStreakDates.startDate && longestStreakDates.endDate ? (
+              <View style={styles.streakDatesContainer}>
+                <View style={styles.dateRow}>
+                  <Text style={styles.dateLabel}>Start:</Text>
+                  <Text style={styles.dateValue}>
+                    {parseLocalDate(longestStreakDates.startDate).toLocaleDateString('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric',
+                    })}
+                  </Text>
+                </View>
+                <View style={styles.dateRow}>
+                  <Text style={styles.dateLabel}>End:</Text>
+                  <Text style={styles.dateValue}>
+                    {parseLocalDate(longestStreakDates.endDate).toLocaleDateString('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                      year: 'numeric',
+                    })}
+                  </Text>
+                </View>
+              </View>
+            ) : (
+              <Text style={styles.noDatesText}>No streak data available</Text>
+            )}
+          </View>
+        </View>
+      </Modal>
         </SafeAreaView>
       </SwipeableScreen>
     </GradientBackground>
@@ -2057,6 +2229,11 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#666',
     flex: 1,
+  },
+  statDate: {
+    fontSize: 12,
+    color: '#999',
+    marginHorizontal: 12,
   },
   statValue: {
     fontSize: 16,
@@ -2533,6 +2710,67 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#666',
     lineHeight: 16,
+  },
+  // Longest Streak Modal Styles
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalBackdrop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
+  modalContent: {
+    backgroundColor: 'white',
+    borderRadius: 20,
+    padding: 24,
+    width: '90%',
+    maxWidth: 400,
+    position: 'relative',
+  },
+  modalCloseButton: {
+    position: 'absolute',
+    top: 16,
+    right: 16,
+    width: 32,
+    height: 32,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: UI_COLORS.DARK,
+    marginBottom: 20,
+    textAlign: 'center',
+  },
+  streakDatesContainer: {
+    gap: 16,
+  },
+  dateRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  dateLabel: {
+    fontSize: 16,
+    color: UI_COLORS.DARK,
+    fontWeight: '600',
+  },
+  dateValue: {
+    fontSize: 16,
+    color: UI_COLORS.DARK,
+  },
+  noDatesText: {
+    fontSize: 14,
+    color: '#666',
+    textAlign: 'center',
+    marginTop: 10,
   },
 });
 

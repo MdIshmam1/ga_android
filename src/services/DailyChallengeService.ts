@@ -187,9 +187,10 @@ class DailyChallengeService {
       }
 
       // Check if today is already marked as completed
+      const { formatLocalDate } = await import('../utils/dateUtils');
       const today = new Date();
       today.setHours(0, 0, 0, 0);
-      const todayString = today.toISOString().split('T')[0];
+      const todayString = formatLocalDate(today);
 
       const { data: existingCompletion } = await supabase
         .from('daily_challenge_completions')
@@ -345,7 +346,8 @@ class DailyChallengeService {
     }
 
     try {
-      const dateString = date.toISOString().split('T')[0];
+      const { formatLocalDate } = await import('../utils/dateUtils');
+      const dateString = formatLocalDate(date);
 
       // Check if already exists
       const { data: existing } = await supabase
@@ -393,6 +395,8 @@ class DailyChallengeService {
     if (!this.currentUserId) return;
 
     try {
+      const { formatLocalDate } = await import('../utils/dateUtils');
+      
       // Get current streak
       const { supabaseWorkoutService } = await import('./SupabaseWorkoutService');
       await supabaseWorkoutService.initialize();
@@ -419,7 +423,7 @@ class DailyChallengeService {
             .update({ 
               current_streak: currentStreak,
               longest_streak: currentStreak,
-              last_completed_date: new Date().toISOString().split('T')[0]
+              last_completed_date: formatLocalDate(new Date())
             })
             .eq('user_id', this.currentUserId);
         } else {
@@ -429,7 +433,7 @@ class DailyChallengeService {
               user_id: this.currentUserId,
               current_streak: currentStreak,
               longest_streak: currentStreak,
-              last_completed_date: new Date().toISOString().split('T')[0]
+              last_completed_date: formatLocalDate(new Date())
             });
         }
 
@@ -445,7 +449,7 @@ class DailyChallengeService {
             .from('user_streaks')
             .update({ 
               current_streak: currentStreak,
-              last_completed_date: new Date().toISOString().split('T')[0]
+              last_completed_date: formatLocalDate(new Date())
             })
             .eq('user_id', this.currentUserId);
         } else {
@@ -455,7 +459,7 @@ class DailyChallengeService {
               user_id: this.currentUserId,
               current_streak: currentStreak,
               longest_streak: currentStreak,
-              last_completed_date: new Date().toISOString().split('T')[0]
+              last_completed_date: formatLocalDate(new Date())
             });
         }
       }
@@ -476,8 +480,9 @@ class DailyChallengeService {
     }
 
     try {
-      const startString = startDate.toISOString().split('T')[0];
-      const endString = endDate.toISOString().split('T')[0];
+      const { formatLocalDate } = await import('../utils/dateUtils');
+      const startString = formatLocalDate(startDate);
+      const endString = formatLocalDate(endDate);
 
       const { data: completions, error } = await supabase
         .from('daily_challenge_completions')

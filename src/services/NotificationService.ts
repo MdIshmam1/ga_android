@@ -7,7 +7,10 @@ import { notificationPreferencesService } from './NotificationPreferencesService
 const notificationStorage = createMMKV({ id: 'notifications' });
 const NOTIFICATIONS_CACHE_KEY = 'notifications_cache';
 const NOTIFICATIONS_CACHE_TIME_KEY = 'notifications_cache_time';
-const CACHE_TTL = 60000; // 1 minute
+const DISMISSED_NOTIFICATIONS_KEY = 'dismissed_notifications'; // Track recently dismissed IDs
+const DISMISSAL_BLOCK_TIME_KEY = 'dismissal_block_time'; // Block cache repopulation after dismissal
+const CACHE_TTL = 10000; // 10 seconds (reduced for faster notification refresh)
+const DISMISSAL_BLOCK_DURATION = 2000; // 2 seconds - prevent cache repopulation immediately after dismissal
 
 class NotificationService {
   private currentUserId: string | null = null;
@@ -103,13 +106,36 @@ class NotificationService {
     }
 
     try {
-      // Check cache first
-      const cached = this.getCachedNotifications();
-      if (cached) {
-        // Defensive filtering: always filter dismissed notifications from cache
-        // This handles cases where cache was set before a notification was dismissed
-        const filtered = includeDismissed ? cached : cached.filter(n => !n.dismissed);
-        return filtered;
+      // Check if we're in a dismissal block period (recent dismissal)
+      const dismissalBlockTime = notificationStorage.getNumber(DISMISSAL_BLOCK_TIME_KEY);
+      const isDismissalBlocked = dismissalBlockTime != null && (Date.now() - dismissalBlockTime < DISMISSAL_BLOCK_DURATION);
+      
+      // Get list of recently dismissed notification IDs
+      const dismissedIds = this.getDismissedNotificationIds();
+
+      // Check cache first (but skip if in dismissal block period)
+      // Also bypass cache if it's older than 5 seconds for real-time feel
+      if (!isDismissalBlocked) {
+        const cacheTime = notificationStorage.getNumber(NOTIFICATIONS_CACHE_TIME_KEY);
+        const cacheAge = cacheTime ? Date.now() - cacheTime : Infinity;
+        
+        // Only use cache if it's less than 5 seconds old (for real-time notifications)
+        if (cacheAge < 5000) {
+          const cached = this.getCachedNotifications();
+          if (cached && Array.isArray(cached)) {
+            // Defensive filtering: always filter dismissed notifications from cache
+            // This handles cases where cache was set before a notification was dismissed
+            let filtered = includeDismissed ? cached : cached.filter(n => n && !n.dismissed);
+            
+            // Also filter out any notifications that are in the dismissed IDs list
+            // This prevents recently dismissed notifications from appearing even if cache was set before dismissal
+            if (Array.isArray(dismissedIds) && dismissedIds.length > 0) {
+              filtered = filtered.filter(n => n && n.id && !dismissedIds.includes(n.id));
+            }
+            
+            return filtered;
+          }
+        }
       }
 
       // Fetch from database
@@ -128,18 +154,29 @@ class NotificationService {
 
       if (error) throw error;
 
-      // Cache the results
-      if (notifications) {
-        this.setCachedNotifications(notifications);
+      // Filter out dismissed IDs even from fresh DB fetch (defense against race condition)
+      let filteredNotifications = Array.isArray(notifications) ? notifications : [];
+      if (!includeDismissed && Array.isArray(dismissedIds) && dismissedIds.length > 0) {
+        filteredNotifications = filteredNotifications.filter(n => n && n.id && !dismissedIds.includes(n.id));
       }
 
-      return notifications || [];
+      // Only cache if not in dismissal block period
+      // This prevents caching stale data immediately after dismissal
+      if (!isDismissalBlocked && filteredNotifications) {
+        this.setCachedNotifications(filteredNotifications);
+      }
+
+      return filteredNotifications;
     } catch (error: any) {
       console.error('[NotificationService] Error getting notifications:', error);
       // Return cached data if available, but filter dismissed notifications
       const cached = this.getCachedNotifications();
-      if (cached) {
-        const filtered = includeDismissed ? cached : cached.filter(n => !n.dismissed);
+      if (cached && Array.isArray(cached)) {
+        const dismissedIds = this.getDismissedNotificationIds();
+        let filtered = includeDismissed ? cached : cached.filter(n => n && !n.dismissed);
+        if (Array.isArray(dismissedIds) && dismissedIds.length > 0) {
+          filtered = filtered.filter(n => n && n.id && !dismissedIds.includes(n.id));
+        }
         return filtered;
       }
       return [];
@@ -206,14 +243,33 @@ class NotificationService {
 
       if (error) throw error;
 
-      // Invalidate cache
+      // Add to dismissed IDs list (prevents reappearance even if cache is stale)
+      this.addDismissedNotificationId(notificationId);
+
+      // Set dismissal block time (prevents cache repopulation immediately after dismissal)
+      notificationStorage.set(DISMISSAL_BLOCK_TIME_KEY, Date.now());
+
+      // Invalidate cache immediately
       this.invalidateCache();
 
-      // Force a fresh fetch after a brief delay to ensure DB update propagates
-      // This prevents race condition where cache is repopulated with stale data
+      // Clear dismissal block after delay (allows cache to work normally again)
       setTimeout(() => {
-        this.invalidateCache(); // Double-check cache is cleared
-      }, 100);
+        try {
+          // Defensive check: ensure notificationStorage and delete method exist
+          if (notificationStorage && typeof notificationStorage.delete === 'function') {
+            notificationStorage.delete(DISMISSAL_BLOCK_TIME_KEY);
+          }
+          // Clean up old dismissed IDs (older than 5 minutes)
+          // Defensive check: ensure method exists before calling
+          if (this && typeof this.cleanupOldDismissedIds === 'function') {
+            this.cleanupOldDismissedIds();
+          }
+        } catch (error) {
+          // Silently fail - this is cleanup, not critical functionality
+          // Log warning for debugging but don't throw
+          console.warn('[NotificationService] Error in dismissal cleanup timeout:', error);
+        }
+      }, DISMISSAL_BLOCK_DURATION);
 
       return { success: true };
     } catch (error: any) {
@@ -476,10 +532,20 @@ class NotificationService {
 
       const cached = notificationStorage.getString(NOTIFICATIONS_CACHE_KEY);
       if (cached) {
-        return JSON.parse(cached);
+        const parsed = JSON.parse(cached);
+        // Validate that parsed data is an array
+        if (Array.isArray(parsed)) {
+          return parsed;
+        } else {
+          // Invalid cache data, clear it
+          this.invalidateCache();
+          return null;
+        }
       }
     } catch (error) {
       // Cache invalid, return null
+      console.warn('[NotificationService] Error reading cache:', error);
+      this.invalidateCache(); // Clear corrupted cache
     }
     return null;
   }
@@ -499,6 +565,127 @@ class NotificationService {
       notificationStorage.delete(NOTIFICATIONS_CACHE_TIME_KEY);
     } catch (error) {
       // Ignore cache errors
+    }
+  }
+
+  /**
+   * Track dismissed notification IDs to prevent reappearance
+   */
+  private addDismissedNotificationId(notificationId: string): void {
+    try {
+      // Get existing dismissed notifications with timestamps
+      const dismissedData = notificationStorage.getString(DISMISSED_NOTIFICATIONS_KEY);
+      let dismissedWithTime: Array<{ id: string; dismissedAt: number }> = [];
+      
+      if (dismissedData) {
+        try {
+          dismissedWithTime = JSON.parse(dismissedData) as Array<{ id: string; dismissedAt: number }>;
+          // Validate structure
+          if (!Array.isArray(dismissedWithTime)) {
+            dismissedWithTime = [];
+          }
+        } catch (parseError) {
+          // If parse fails, start fresh
+          dismissedWithTime = [];
+        }
+      }
+      
+      // Check if already exists
+      const exists = dismissedWithTime.some(item => item.id === notificationId);
+      if (!exists) {
+        // Add new dismissal with current timestamp
+        dismissedWithTime.push({
+          id: notificationId,
+          dismissedAt: Date.now(),
+        });
+        notificationStorage.set(DISMISSED_NOTIFICATIONS_KEY, JSON.stringify(dismissedWithTime));
+      }
+    } catch (error) {
+      console.error('[NotificationService] Error adding dismissed notification ID:', error);
+      // Ignore errors to prevent breaking the dismissal flow
+    }
+  }
+
+  /**
+   * Get list of recently dismissed notification IDs
+   */
+  private getDismissedNotificationIds(): string[] {
+    try {
+      const dismissedData = notificationStorage.getString(DISMISSED_NOTIFICATIONS_KEY);
+      if (dismissedData) {
+        try {
+          const dismissedWithTime = JSON.parse(dismissedData) as Array<{ id: string; dismissedAt: number }>;
+          
+          // Validate structure
+          if (!Array.isArray(dismissedWithTime)) {
+            return [];
+          }
+          
+          // Only return IDs dismissed within last 5 minutes (to prevent list from growing indefinitely)
+          const fiveMinutesAgo = Date.now() - 5 * 60 * 1000;
+          return dismissedWithTime
+            .filter(item => item && typeof item === 'object' && item.id && typeof item.dismissedAt === 'number')
+            .filter(item => item.dismissedAt > fiveMinutesAgo)
+            .map(item => item.id);
+        } catch (parseError) {
+          // If parse fails, return empty array
+          console.warn('[NotificationService] Error parsing dismissed notifications:', parseError);
+          return [];
+        }
+      }
+    } catch (error) {
+      console.error('[NotificationService] Error getting dismissed notification IDs:', error);
+    }
+    return [];
+  }
+
+  /**
+   * Clean up old dismissed IDs (older than 5 minutes)
+   */
+  private cleanupOldDismissedIds(): void {
+    try {
+      // Defensive check: ensure notificationStorage exists
+      if (!notificationStorage || typeof notificationStorage.getString !== 'function') {
+        return;
+      }
+
+      const dismissedData = notificationStorage.getString(DISMISSED_NOTIFICATIONS_KEY);
+      if (dismissedData) {
+        try {
+          const dismissedWithTime = JSON.parse(dismissedData) as Array<{ id: string; dismissedAt: number }>;
+          
+          // Validate structure
+          if (!Array.isArray(dismissedWithTime)) {
+            if (notificationStorage && typeof notificationStorage.delete === 'function') {
+              notificationStorage.delete(DISMISSED_NOTIFICATIONS_KEY);
+            }
+            return;
+          }
+          
+          const fiveMinutesAgo = Date.now() - 5 * 60 * 1000;
+          const recent = dismissedWithTime
+            .filter(item => item && typeof item === 'object' && item.id && typeof item.dismissedAt === 'number')
+            .filter(item => item.dismissedAt > fiveMinutesAgo);
+          
+          if (recent.length === 0) {
+            if (notificationStorage && typeof notificationStorage.delete === 'function') {
+              notificationStorage.delete(DISMISSED_NOTIFICATIONS_KEY);
+            }
+          } else {
+            if (notificationStorage && typeof notificationStorage.set === 'function') {
+              notificationStorage.set(DISMISSED_NOTIFICATIONS_KEY, JSON.stringify(recent));
+            }
+          }
+        } catch (parseError) {
+          // If parse fails, clear the corrupted data
+          console.warn('[NotificationService] Error parsing dismissed notifications during cleanup:', parseError);
+          if (notificationStorage && typeof notificationStorage.delete === 'function') {
+            notificationStorage.delete(DISMISSED_NOTIFICATIONS_KEY);
+          }
+        }
+      }
+    } catch (error) {
+      console.error('[NotificationService] Error cleaning up dismissed IDs:', error);
     }
   }
 }

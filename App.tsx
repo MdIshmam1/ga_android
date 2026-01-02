@@ -59,7 +59,6 @@ export type TabParamList = {
   Diary: undefined;
   Friends: undefined;
   Profile: undefined;
-  More: undefined;
 };
 
 const Stack = createNativeStackNavigator<RootStackParamList>();

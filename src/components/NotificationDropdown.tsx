@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import {
   View,
   Text,
@@ -90,7 +90,9 @@ const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
     }
     // Navigate and close
     onNotificationClick(notification);
-    onClose();
+    if (typeof onClose === 'function') {
+      onClose();
+    }
   };
 
   const handleDismiss = async (notificationId: string, e: any) => {
@@ -160,17 +162,28 @@ const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
     );
   };
 
+  const handleClose = useCallback(() => {
+    try {
+      if (typeof onClose === 'function') {
+        onClose();
+      }
+    } catch (error) {
+      console.error('[NotificationDropdown] Error in handleClose:', error);
+      // Silently fail to prevent crash
+    }
+  }, [onClose]);
+
   return (
     <Modal
       visible={visible}
       transparent
       animationType="fade"
-      onRequestClose={onClose}
+      onRequestClose={handleClose}
     >
       <TouchableOpacity
         style={styles.overlay}
         activeOpacity={1}
-        onPress={onClose}
+        onPress={handleClose}
       >
         <TouchableOpacity
           style={[styles.dropdown, { height: modalHeight }]}
@@ -180,7 +193,7 @@ const NotificationDropdown: React.FC<NotificationDropdownProps> = ({
           <View style={styles.header}>
             <Text style={styles.headerTitle}>Notifications</Text>
             <TouchableOpacity 
-              onPress={onClose} 
+              onPress={handleClose} 
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               style={styles.closeButton}
             >

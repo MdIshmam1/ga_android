@@ -39,7 +39,9 @@ export interface CachedAchievement {
   exerciseName: string;
   runningTotal: number;
   oneSetMax: number;
+  oneSetMaxDate: string | null;
   singleDayMax: number;
+  singleDayMaxDate: string | null;
   lastUpdated: number;
 }
 

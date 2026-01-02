@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -166,10 +166,31 @@ const DateTimePicker: React.FC<DateTimePickerProps> = ({
   };
 
   const [showDatePicker, setShowDatePicker] = useState(false);
+  const [currentMonth, setCurrentMonth] = useState<Date>(() => {
+    // Initialize with the selected date's month
+    return new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
+  });
+
+  // Update currentMonth when selectedDate changes (if modal is closed)
+  useEffect(() => {
+    if (!showDatePicker) {
+      setCurrentMonth(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1));
+    }
+  }, [selectedDate, showDatePicker]);
+
+  const navigateMonth = (direction: 'prev' | 'next') => {
+    const newMonth = new Date(currentMonth);
+    if (direction === 'prev') {
+      newMonth.setMonth(newMonth.getMonth() - 1);
+    } else {
+      newMonth.setMonth(newMonth.getMonth() + 1);
+    }
+    setCurrentMonth(newMonth);
+  };
 
   const renderDatePicker = () => {
-    const daysInMonth = new Date(selectedDate.getFullYear(), selectedDate.getMonth() + 1, 0).getDate();
-    const firstDay = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1).getDay();
+    const daysInMonth = new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 0).getDate();
+    const firstDay = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), 1).getDay();
     const days: (number | null)[] = [];
 
     for (let i = 0; i < firstDay; i++) {
@@ -179,7 +200,7 @@ const DateTimePicker: React.FC<DateTimePickerProps> = ({
       days.push(day);
     }
 
-    const monthName = selectedDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    const monthName = currentMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
     const weekDays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
     return (
@@ -205,7 +226,15 @@ const DateTimePicker: React.FC<DateTimePickerProps> = ({
               </TouchableOpacity>
             </View>
             <View style={styles.calendarContainer}>
-              <Text style={styles.monthTitle}>{monthName}</Text>
+              <View style={styles.calendarHeader}>
+                <TouchableOpacity onPress={() => navigateMonth('prev')} style={styles.monthNavButton}>
+                  <Ionicons name="chevron-back" size={24} color={UI_COLORS.PRIMARY} />
+                </TouchableOpacity>
+                <Text style={styles.monthTitle}>{monthName}</Text>
+                <TouchableOpacity onPress={() => navigateMonth('next')} style={styles.monthNavButton}>
+                  <Ionicons name="chevron-forward" size={24} color={UI_COLORS.PRIMARY} />
+                </TouchableOpacity>
+              </View>
               <View style={styles.weekDaysRow}>
                 {weekDays.map((day, index) => (
                   <View key={index} style={styles.weekDayCell}>
@@ -218,7 +247,7 @@ const DateTimePicker: React.FC<DateTimePickerProps> = ({
                   if (day === null) {
                     return <View key={index} style={styles.dayCell} />;
                   }
-                  const date = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), day);
+                  const date = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), day);
                   const isSelected = date.toDateString() === selectedDate.toDateString();
                   return (
                     <TouchableOpacity
@@ -412,11 +441,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 20,
   },
+  calendarHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  monthNavButton: {
+    padding: 8,
+  },
   monthTitle: {
     fontSize: 18,
     fontWeight: '600',
     color: UI_COLORS.DARK,
-    marginBottom: 16,
     textAlign: 'center',
   },
   weekDaysRow: {

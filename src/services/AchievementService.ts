@@ -141,7 +141,8 @@ class AchievementService {
 
     try {
       // Get today's total reps for this exercise
-      const today = new Date().toISOString().split('T')[0];
+      const { formatLocalDate } = await import('../utils/dateUtils');
+      const today = formatLocalDate(new Date());
       const { data: todaySets } = await supabase
         .from('workout_sets')
         .select('rep_count, session_id')
