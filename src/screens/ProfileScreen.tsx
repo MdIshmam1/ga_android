@@ -3,7 +3,6 @@ import {
   View,
   Text,
   StyleSheet,
-  SafeAreaView,
   StatusBar,
   ScrollView,
   RefreshControl,
@@ -17,6 +16,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from 'react-native-vector-icons/Ionicons';
 import * as ImagePicker from 'react-native-image-picker';
 import type { ImagePickerResponse, MediaType } from 'react-native-image-picker';
@@ -975,7 +975,7 @@ const ProfileScreen: React.FC = () => {
   return (
     <GradientBackground>
       <SwipeableScreen currentTab="Profile">
-        <SafeAreaView style={styles.container}>
+        <SafeAreaView style={styles.container} edges={['top']}>
         <StatusBar barStyle="light-content" backgroundColor={UI_COLORS.PRIMARY} />
         
         {/* Header with Settings Icon */}

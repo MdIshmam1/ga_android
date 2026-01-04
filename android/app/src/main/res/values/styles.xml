@@ -1,9 +1,15 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Base application theme. -->
     <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
         <!-- Customize your theme here. -->
         <item name="android:editTextBackground">@drawable/rn_edit_text_material</item>
+        
+        <!-- Opt out of edge-to-edge enforcement (Android 15+) -->
+        <item name="android:windowOptOutEdgeToEdgeEnforcement" tools:targetApi="35">true</item>
+        
+        <!-- Make navigation bar black for clear separation -->
+        <item name="android:navigationBarColor">@android:color/black</item>
     </style>
 
     <!-- Splash Screen Theme -->

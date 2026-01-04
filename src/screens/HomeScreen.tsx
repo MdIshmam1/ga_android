@@ -3,11 +3,11 @@ import {
   View,
   Text,
   StyleSheet,
-  SafeAreaView,
   StatusBar,
   TouchableOpacity,
   Dimensions,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
@@ -354,7 +354,7 @@ const HomeScreen: React.FC = () => {
   return (
     <GradientBackground>
       <SwipeableScreen currentTab="Home">
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top']}>
       <StatusBar barStyle="light-content" backgroundColor={UI_COLORS.PRIMARY} />
 
         <View style={styles.content}>
@@ -1096,7 +1096,6 @@ const styles = StyleSheet.create({
     height: '100%',
     backgroundColor: UI_COLORS.PRIMARY,
     borderRadius: 5,
-    transition: 'width 0.3s ease',
   },
   milestoneContainer: {
     flexDirection: 'row',

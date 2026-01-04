@@ -3,7 +3,6 @@ import {
   View,
   Text,
   StyleSheet,
-  SafeAreaView,
   StatusBar,
   ScrollView,
   TextInput,
@@ -13,6 +12,7 @@ import {
   Modal,
   Dimensions,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../../App';
@@ -585,7 +585,7 @@ const FriendsScreen: React.FC = () => {
   return (
     <GradientBackground>
       <SwipeableScreen currentTab="Friends">
-        <SafeAreaView style={styles.container}>
+        <SafeAreaView style={styles.container} edges={['top']}>
         <StatusBar barStyle="light-content" backgroundColor={UI_COLORS.PRIMARY} />
         
         <ScrollView style={styles.content} contentContainerStyle={styles.scrollContent}>
