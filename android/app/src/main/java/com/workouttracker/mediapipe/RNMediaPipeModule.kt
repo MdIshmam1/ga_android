@@ -60,7 +60,9 @@ class RNMediaPipeModule(private val reactContext: ReactApplicationContext) :
                     .setMinPosePresenceConfidence(0.5f)
                     .setMinTrackingConfidence(0.5f)
                     .setOutputSegmentationMasks(false)
-                    .setResultListener(::onPoseLandmarkerResults)
+                    .setResultListener { result, inputImage ->
+                        onPoseLandmarkerResults(result, System.currentTimeMillis())
+                    }
                     .setErrorListener { error ->
                         error.printStackTrace()
                     }
@@ -181,8 +183,10 @@ class RNMediaPipeModule(private val reactContext: ReactApplicationContext) :
                     putDouble("x", landmark.x().toDouble())
                     putDouble("y", landmark.y().toDouble())
                     putDouble("z", landmark.z().toDouble())
-                    putDouble("visibility", landmark.visibility()?.toDouble() ?: 0.0)
-                    putDouble("presence", landmark.presence()?.toDouble() ?: 0.0)
+                    val visibility = landmark.visibility()
+                    val presence = landmark.presence()
+                    putDouble("visibility", if (visibility.isPresent) visibility.get().toDouble() else 0.0)
+                    putDouble("presence", if (presence.isPresent) presence.get().toDouble() else 0.0)
                 }
                 landmarksArray.pushMap(landmarkMap)
             }
@@ -193,8 +197,10 @@ class RNMediaPipeModule(private val reactContext: ReactApplicationContext) :
                     putDouble("x", landmark.x().toDouble())
                     putDouble("y", landmark.y().toDouble())
                     putDouble("z", landmark.z().toDouble())
-                    putDouble("visibility", landmark.visibility()?.toDouble() ?: 0.0)
-                    putDouble("presence", landmark.presence()?.toDouble() ?: 0.0)
+                    val visibility = landmark.visibility()
+                    val presence = landmark.presence()
+                    putDouble("visibility", if (visibility.isPresent) visibility.get().toDouble() else 0.0)
+                    putDouble("presence", if (presence.isPresent) presence.get().toDouble() else 0.0)
                 }
                 worldLandmarksArray.pushMap(landmarkMap)
             }

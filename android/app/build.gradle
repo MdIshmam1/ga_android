@@ -84,6 +84,7 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
         versionName "1.0"
+        manifestPlaceholders = [usesCleartextTraffic: "true"]
     }
     signingConfigs {
         debug {
@@ -116,4 +117,10 @@ dependencies {
     } else {
         implementation jscFlavor
     }
+    
+    // MediaPipe for pose detection
+    implementation 'com.google.mediapipe:tasks-vision:0.10.14'
+    
+    // Coroutines (used in RNCameraView.kt)
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
 }

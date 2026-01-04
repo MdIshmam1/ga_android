@@ -70,5 +70,12 @@ class RNCameraViewManager : SimpleViewManager<RNCameraView>() {
             "stopRecording" to COMMAND_STOP_RECORDING
         )
     }
+    
+    override fun getExportedCustomDirectEventTypeConstants(): Map<String, Any> {
+        return mapOf(
+            "onFrameProcessed" to mapOf("registrationName" to "onFrameProcessed"),
+            "onLandmarksDetected" to mapOf("registrationName" to "onLandmarksDetected"),
+            "onOrientationChanged" to mapOf("registrationName" to "onOrientationChanged")
+        )
+    }
 }
-
